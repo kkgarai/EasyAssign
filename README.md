@@ -1,6 +1,6 @@
 # Easy Assign
 
-Created by **Kiran Kumar Garai**.
+Created by **Kiran Kumar Garai** (kgarai@salesforce.com).
 
 A Chrome extension that helps a manager assign Severity 1 cases in OrgCS. It suggests an engineer for each case, using a round robin that is aware of GHO handovers. The manager reviews the suggestion and clicks **Assign**. Nothing is assigned automatically.
 
@@ -32,6 +32,8 @@ The Setup tab fits the window, split 50/50: the top half holds the Scope and Man
 6. **Manage Profiles** (header) lists every shared profile with its **Roster Id** and who saved it last. From there you can **Open**, **Rename**, **Duplicate** or **Delete** a profile, create a **New Blank Profile**, or **Save Current As…** a copy. Rename keeps the same Roster Id. Deleting removes the profile for everyone; the log is kept.
 
 ## Shared storage (Google Sheet)
+
+> **This copy is already connected to the team's shared store. Just load it (chrome://extensions → Developer mode → Load unpacked) and be signed in to OrgCS and your @salesforce.com Google account in that Chrome profile. The deploy steps below are only for someone setting up a separate store.**
 
 Easy Assign stores profiles and the log in one shared Google Sheet. Every manager reads and writes the same profiles, so they all see the same roster, rotation, skip credits, today's counts and log.
 
