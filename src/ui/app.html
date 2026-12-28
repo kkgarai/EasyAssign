@@ -1,0 +1,332 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Easy Assign</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <header>
+    <h1 class="brand"><img class="brand-mark" src="../../icons/icon48.png" alt="" width="22" height="22"><span class="brand-text">Easy Assign</span><span class="credit" title="Easy Assign was created by Kiran Kumar Garai">by Kiran Kumar Garai</span></h1>
+    <nav>
+      <button data-tab="board" class="tab active">Board</button>
+      <button data-tab="setup" class="tab">Setup</button>
+      <button data-tab="log" class="tab">Log</button>
+    </nav>
+    <div class="profile">
+      <label>Profile <select id="profileSelect"></select></label>
+      <span id="storageBadge" class="tag"></span>
+      <span id="onlineBadge" class="tag online" hidden></span>
+      <button id="saveWeb" class="save-web" hidden title="Send your Setup changes to the shared Google Sheet">Save To Web</button>
+      <button id="discardDraft" class="ghost" hidden title="Throw away unsaved Setup changes">Discard</button>
+      <button id="profileManage" class="ghost" title="Create, rename, duplicate or delete profiles">Manage Profiles</button>
+    </div>
+    <button id="themeBtn" class="ghost theme-btn" title="Theme: click to switch System → Light → Dark"></button>
+    <button id="who" class="ghost who" title="OrgCS session. Click to check it again.">Checking OrgCS…</button>
+  </header>
+
+  <div id="toast" hidden></div>
+
+  <!-- New-case alert: shown only when a refresh added cases that were not on the Board before. -->
+  <div id="newAlert" class="new-alert" role="alertdialog" aria-live="assertive" hidden>
+    <div class="na-head">
+      <img src="../../icons/icon48.png" alt="" width="22" height="22">
+      <strong id="naTitle"></strong>
+      <span class="grow"></span>
+      <button type="button" class="ghost small-btn" id="naClose" title="Dismiss">✕</button>
+    </div>
+    <ul id="naList"></ul>
+    <div class="na-actions">
+      <button type="button" id="naView">Show On Board</button>
+    </div>
+  </div>
+
+  <dialog id="importDlg" class="dlg">
+    <form method="dialog">
+      <h3>Import From Sheet</h3>
+      <p class="muted small">Columns: <code>Email</code> (or <code>Name</code>), <code>Role</code> (Primary/Backup), <code>Order</code>. Managers, swarm leads, inactive and frozen users are skipped.</p>
+      <label>CSV File <input id="sheetFile" type="file" accept=".csv,text/csv"></label>
+      <div class="or muted small">or</div>
+      <label>Google Sheet Link (must be viewable by you)
+        <div class="row">
+          <input id="sheetUrl" type="url" placeholder="https://docs.google.com/spreadsheets/d/…" class="grow">
+          <button type="button" id="sheetFetch">Load Link</button>
+        </div>
+      </label>
+      <label class="inline"><input type="checkbox" id="sheetReplace" checked> Replace Current Roster</label>
+      <div id="sheetResult" class="small"></div>
+      <div class="dlg-actions">
+        <button type="button" class="ghost" id="importClose">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="profileDlg" class="dlg wide-dlg">
+    <form method="dialog">
+      <h3>Manage Profiles</h3>
+      <p class="muted small">Profiles live in the shared Google Sheet. Setup changes stay on this computer until you click <strong>Save To Web</strong>.</p>
+      <div class="scroll-box profile-box">
+        <table>
+          <thead><tr><th>Roster Id</th><th>Profile</th><th>Last Saved</th><th></th></tr></thead>
+          <tbody id="profileRows"></tbody>
+        </table>
+      </div>
+      <div class="dlg-actions">
+        <button type="button" id="profileCreate">New Blank Profile</button>
+        <button type="button" class="ghost" id="profileSaveAs">Save Current As…</button>
+        <span class="grow"></span>
+        <button type="button" class="ghost" id="profileClose">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="shiftDlg" class="dlg wide-dlg">
+    <form method="dialog">
+      <h3>Shift Hours</h3>
+      <p class="muted small">Each shift is measured in its region's time zone (India-based AMER/EMEA teams work AMER/EMEA hours). Daylight saving is handled automatically. Weekends are off. Engineers with no shift are treated as always on. Manual <strong>Assign To…</strong> still works, with a warning.</p>
+      <label class="inline">No new cases in the last <input id="cutoffMin" type="number" min="0" max="240" step="15" style="width:70px"> minutes of a shift</label>
+      <div class="scroll-box" style="max-height:50vh;margin-top:10px">
+        <table>
+          <thead><tr><th>Shift</th><th>Time Zone</th><th>Start</th><th>End</th><th>Now There</th></tr></thead>
+          <tbody id="shiftRows"></tbody>
+        </table>
+      </div>
+      <datalist id="tzList">
+        <option>America/Los_Angeles</option><option>America/New_York</option><option>America/Chicago</option><option>America/Mexico_City</option>
+        <option>America/Sao_Paulo</option><option>Europe/London</option><option>Europe/Dublin</option><option>Asia/Kolkata</option>
+        <option>Asia/Singapore</option><option>Australia/Sydney</option>
+      </datalist>
+      <p class="muted small">Changes go to your Setup draft. Click <strong>Save To Web</strong> to apply them for everyone.</p>
+      <div class="dlg-actions">
+        <button type="button" class="ghost" id="shiftReset">Reset To Defaults</button>
+        <span class="grow"></span>
+        <button type="button" class="ghost" id="shiftClose">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="removeDlg" class="dlg">
+    <form method="dialog" id="removeForm">
+      <h3>Remove <span id="removeName"></span></h3>
+      <ul id="removeList" class="small remove-list" hidden></ul>
+      <p class="muted small">They stay on the roster but get no cases until you click Add Back. This is logged.</p>
+      <label>Reason
+        <select id="removeReason">
+          <option value="">Select reason…</option>
+          <option value="DNA">DNA (Do Not Assign)</option>
+          <option>PTO / Leave</option>
+          <option>Sick</option>
+          <option>On Chat</option>
+          <option>Training</option>
+          <option>Meeting / Event</option>
+          <option>Escalation / Swarm Duty</option>
+          <option>Shift Change</option>
+          <option>Other</option>
+        </select>
+      </label>
+      <label>Details (optional if a reason is selected)
+        <input id="removeText" type="text" maxlength="120" placeholder="e.g. back on 2 Jan">
+      </label>
+      <p id="removeErr" class="err-text small" hidden>Pick a reason or type one.</p>
+      <div class="dlg-actions">
+        <button type="button" class="ghost" id="removeCancel">Cancel</button>
+        <button type="submit" class="danger-solid" id="removeOk">Remove</button>
+      </div>
+    </form>
+  </dialog>
+
+  <main>
+    <!-- BOARD -->
+    <section id="tab-board" class="panel">
+      <div id="draftNote" class="draft-banner" hidden>
+        <strong>Unsaved Setup Changes.</strong>
+        <span>The Board and Assign use the saved version until you click Save To Web.</span>
+        <span class="grow"></span>
+        <button class="ghost small-btn" id="draftGoSetup">Review In Setup</button>
+      </div>
+      <div class="bar">
+        <div class="seg" id="caseFilter">
+          <button data-f="all" class="on">All <span class="count" id="cnt-all">0</span></button>
+          <button data-f="new">New <span class="count" id="cnt-new">0</span></button>
+          <button data-f="returning">Returning <span class="count" id="cnt-returning">0</span></button>
+        </div>
+        <strong id="boardTitle"></strong>
+        <span class="muted small" id="boardMeta"></span>
+        <span class="grow"></span>
+        <label class="inline" title="Reload the Board from OrgCS every 5 minutes"><input type="checkbox" id="autoRefresh" checked> Auto-Refresh (5 Min)</label>
+        <label class="inline" title="When a refresh adds cases to the Board: pop-up on this page, sound and desktop notification"><input type="checkbox" id="alertSound" checked> Alert + Sound</label>
+        <button id="refreshBoard">Refresh</button>
+      </div>
+      <div class="split">
+        <div class="left-col">
+        <div class="pane" id="paneUnassigned" data-pane="unassigned">
+          <div class="pane-head">
+            <button class="ghost small-btn pane-toggle" title="Collapse or expand"><span class="chev">▾</span></button>
+            <h3>Unassigned Cases</h3>
+            <div class="seg seg-sm" id="geoView" title="Product &amp; Topic and Success Plan always apply. This only changes the GEO filter.">
+              <button data-v="mine" class="on">Selected GEO <span class="count" id="gv-mine">0</span></button>
+              <button data-v="all">All Sev-1s <span class="count" id="gv-all">0</span></button>
+            </div>
+            <span class="muted small" id="unassignedMeta"></span>
+          </div>
+          <div class="pane-body cases">
+            <table>
+              <thead><tr><th>Case</th><th>Subject</th><th>Account</th><th>Product &amp; Topic</th><th>Forecasted Engineer</th><th></th></tr></thead>
+              <tbody id="caseRows"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="pane" id="paneToday" data-pane="today">
+          <div class="pane-head">
+            <button class="ghost small-btn pane-toggle" title="Collapse or expand"><span class="chev">▾</span></button>
+            <h3>Today's Assignments</h3>
+            <span class="muted small" id="todayMeta"></span>
+            <span class="muted small hide-narrow">Assigned to a roster engineer since local midnight, by anyone. Follows the filter above.</span>
+          </div>
+          <div class="pane-body cases">
+            <table>
+              <thead><tr><th>Case</th><th>Subject</th><th>Account</th><th>Product &amp; Topic</th><th>Assigned To</th><th>Time</th></tr></thead>
+              <tbody id="todayRows"></tbody>
+            </table>
+          </div>
+        </div>
+        </div>
+        <aside class="load" id="loadPanel">
+          <div class="load-head">
+            <h3>Engineer Load</h3>
+            <span class="muted small" id="loadMeta"></span>
+            <span class="grow"></span>
+            <button class="ghost small-btn" id="loadToggle" title="Collapse or expand the list">Collapse</button>
+          </div>
+          <div class="load-tools">
+            <div class="seg small-seg" id="loadView">
+              <button data-v="all" class="on">All</button>
+              <button data-v="available">Available</button>
+            </div>
+            <span class="grow"></span>
+            <button class="ghost small-btn" id="legendToggle" aria-expanded="false" title="Show what the numbers and colours mean">Legend</button>
+          </div>
+          <div class="legend" id="loadLegend" hidden>
+            <span class="lk"><b>3/5</b> Active / Cap</span>
+            <span class="lk"><b>Open</b> Incl. Solution Provided</span>
+            <span class="lk"><i class="sw ok"></i>Under 67%</span>
+            <span class="lk"><i class="sw mid"></i>67%+</span>
+            <span class="lk"><i class="sw full"></i>At Cap</span>
+            <span class="lk"><span class="tag next">Next Up</span> Next New Case</span>
+            <span class="lk full-row muted">Active excludes Solution Provided. Today: only New counts in rotation. Faded = off shift, removed, inactive or frozen.</span>
+          </div>
+          <ul class="eng-list" id="loadRows"></ul>
+        </aside>
+      </div>
+    </section>
+
+    <!-- SETUP -->
+    <section id="tab-setup" class="panel" hidden>
+      <div class="setup-top">
+        <div class="card">
+          <h3 class="sec-head" data-sec="top"><button type="button" class="ghost small-btn sec-toggle" title="Collapse or expand"><span class="chev">▾</span></button> 1. Scope</h3>
+          <div class="row">
+            <div class="plan-field">
+              <span>GEO</span>
+              <details class="plan-filter" id="geoFilter">
+                <summary id="geoSummary">AMER</summary>
+                <div class="plan-menu">
+                  <div class="plan-actions"><span class="muted small">Pick One Or More</span><span class="grow"></span><button type="button" class="ghost small-btn" id="geoRefresh" title="Reload the region list from OrgCS">Refresh</button></div>
+                  <div id="geoList"></div>
+                </div>
+              </details>
+            </div>
+            <label>Max Capacity (Default)
+              <input id="capDefault" type="number" min="1" max="50" step="1" style="width:90px">
+            </label>
+            <div class="plan-field grow">
+              <span>Success Plans</span>
+              <details class="plan-filter" id="planFilter">
+                <summary id="planSummary" title="Only cases with these Success Plans (Case_Support_level__c) are on the Board and in the rotation. None ticked = all plans.">All Plans</summary>
+                <div class="plan-menu">
+                  <div class="plan-actions"><span class="muted small">Pick One Or More</span><span class="grow"></span><button type="button" class="ghost small-btn" id="planAll" title="Untick all = every plan included">Clear</button></div>
+                  <div id="planList"></div>
+                </div>
+              </details>
+            </div>
+          </div>
+          <div class="row">
+            <label class="grow">Product &amp; Topic
+              <input id="taxSearch" type="search" placeholder="Filter by name, product, topic or queue…">
+            </label>
+            <button id="refreshTax" class="ghost">Refresh List</button>
+          </div>
+          <div id="taxChips" class="chips"></div>
+          <div id="taxList" class="picklist"></div>
+          <p class="muted small" id="taxMeta"></p>
+        </div>
+
+        <div class="card">
+          <h3 class="sec-head" data-sec="top"><button type="button" class="ghost small-btn sec-toggle" title="Collapse or expand"><span class="chev">▾</span></button> 2. Managers</h3>
+          <div class="row">
+            <input id="mgrSearch" type="search" placeholder="Filter managers…" class="grow">
+            <button id="refreshMgr" class="ghost">Refresh List</button>
+          </div>
+          <div id="mgrChips" class="chips"></div>
+          <div id="mgrList" class="picklist"></div>
+          <p class="muted small" id="mgrMeta"></p>
+          <button id="buildFromMgr">Add Managers' Engineers To Roster</button>
+        </div>
+      </div>
+
+      <div class="card wide" id="rosterCard">
+        <div class="bar">
+          <h3 class="sec-head" data-sec="roster"><button type="button" class="ghost small-btn sec-toggle" title="Collapse or expand"><span class="chev">▾</span></button> 3. Roster</h3>
+          <span class="muted" id="rosterMeta"></span>
+          <span class="grow"></span>
+          <span id="selMeta" class="muted small" hidden></span>
+          <button id="bulkRemove" class="danger-solid" hidden>Remove Selected</button>
+          <button id="bulkRestore" class="ghost" hidden>Add Back Selected</button>
+          <button id="bulkClear" class="ghost" hidden>Clear Selection</button>
+          <button id="openImport" class="ghost">Import From Sheet</button>
+          <button id="openShifts" class="ghost">Shift Hours</button>
+          <button id="recheckRoster" class="ghost">Re-check Status</button>
+          <button id="resetRotation" class="ghost">Reset Rotation</button>
+          <button id="clearRoster" class="ghost danger">Clear Roster</button>
+        </div>
+        <p class="muted small">Order = round-robin order. Primaries first, backups at the end. Rotation carries over day to day; only the "today" count resets.</p>
+        <div class="scroll-box roster-box">
+        <table>
+          <thead><tr><th class="chk"><input type="checkbox" id="selAll" title="Select all"></th><th>#</th><th>Engineer</th><th>Manager</th><th>Region / Shift</th><th>Role</th><th>Cap Override</th><th>Status</th><th></th></tr></thead>
+          <tbody id="rosterRows"></tbody>
+        </table>
+        </div>
+        <details id="excludedBox">
+          <summary>Excluded Automatically: <span id="excludedCount">0</span></summary>
+          <ul id="excludedList" class="small"></ul>
+        </details>
+      </div>
+    </section>
+
+    <!-- LOG -->
+    <section id="tab-log" class="panel" hidden>
+      <div class="bar">
+        <label>Show <select id="logFilter"><option value="">All</option><option value="assign">Assignments</option><option value="roster">Roster Changes</option></select></label>
+        <label title="Only changes how times are shown on this computer. Saved times stay in UTC.">Time Zone <select id="logTz"></select></label>
+        <span class="grow"></span>
+        <button id="exportLog">Export CSV</button>
+      </div>
+      <div class="scroll-box log-box">
+      <table>
+        <thead><tr><th id="logTimeHead">Time</th><th>Kind</th><th>Case</th><th>Engineer</th><th>Rule</th><th>Detail</th><th>By</th></tr></thead>
+        <tbody id="logRows"></tbody>
+      </table>
+      </div>
+    </section>
+  </main>
+
+  <template id="assignCell">
+    <div class="assign">
+      <button class="go">Assign</button>
+      <select class="other"><option value="">Assign To…</option></select>
+    </div>
+  </template>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
