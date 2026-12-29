@@ -315,9 +315,9 @@ button.save-web { background: var(--warn); border-color: var(--warn); color: #11
 .profile-box .row-actions { flex-wrap: nowrap; }
 /* Brand: gradient title on the dark header (same in Light and Dark themes). */
 header h1.brand { display: inline-flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 800; letter-spacing: .3px; white-space: nowrap; }
-.brand-text { background: linear-gradient(90deg, #38bdf8 0%, #a78bfa 50%, #f472b6 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.brand-text { color: #fbbf24; }
 .brand-mark { width: 22px; height: 22px; border-radius: 5px; display: block; }
-@media (forced-colors: active) { .brand-text { color: CanvasText; background: none; } }
+@media (forced-colors: active) { .brand-text { color: CanvasText; } }
 /* Success Plan filter (dropdown with checkboxes) */
 .plan-filter { position: relative; }
 .plan-filter summary { list-style: none; cursor: pointer; padding: 5px 10px; border: 2px solid var(--line); border-radius: 8px; background: var(--surface); font-weight: 600; white-space: nowrap; }
