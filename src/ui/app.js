@@ -1794,7 +1794,7 @@ async function init() {
     const collapsed = !!app.settings.loadCollapsed;
     document.querySelector('.split').classList.toggle('load-collapsed', collapsed);
     $('loadToggle').innerHTML = collapsed ? '<span class="chev">«</span>' : 'Collapse <span class="chev">»</span>';
-    $('loadToggle').title = collapsed ? 'Expand Engineer Load' : 'Collapse Engineer Load to the side';
+    $('loadToggle').title = collapsed ? 'Expand Team Capacity' : 'Collapse Team Capacity to the side';
     $('loadToggle').setAttribute('aria-expanded', String(!collapsed));
   };
   syncLoadUi();
