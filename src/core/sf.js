@@ -77,6 +77,10 @@ export async function patch(sobject, id, body) {
   return call(`/services/data/${API}/sobjects/${sobject}/${id}`, { method: 'PATCH', body: JSON.stringify(body) });
 }
 
+export function post(path, body) {
+  return call(`/services/data/${API}${path}`, { method: 'POST', body: JSON.stringify(body) });
+}
+
 export function describe(sobject) {
   return call(`/services/data/${API}/sobjects/${sobject}/describe`);
 }

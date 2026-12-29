@@ -123,6 +123,14 @@ When you click **Assign**, the extension:
 2. Re-checks that the engineer is active, not frozen and under capacity.
 3. Updates `OwnerId`.
 4. Re-reads the case to confirm the owner changed.
+5. Posts on the case's Chatter feed (internal users only), mentioning the engineer and their manager:
+
+   > Hi @Engineer, A New Sev-1 case has been assigned to you. Please prioritise!!!
+   > SLA : Met
+   > FYI: @Manager
+   > Thanks!!!
+
+   **New** or **Returning** follows the assignment. **SLA** comes from the case's Initial Response status (`SE_Initial_Response_Status__c`): Met; Violated (also for Completed After Violation); or Pending with the time left to the Response Target (`SE_Target_Response__c`), for example `Pending (2h 16m)`. A blank status shows Not Set. If the post fails, the assignment stays, the error is shown and logged as `chatter-failed`.
 
 If a trigger, flow or Omni overrides the change, the failure is shown and logged.
 

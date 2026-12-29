@@ -1,5 +1,6 @@
 import { setInstance, userInfo, recordUrl } from '../core/sf.js';
 import * as data from '../core/data.js';
+import { postAssignChatter } from '../core/chatter.js';
 import * as store from '../core/store.js';
 import { regionsOf, homeGeo, regionLabel, BLANK, GEO_MAP, OUT_OF_SCOPE, caseInScope, scopeWhy, caseGeoLabel, isJpCase, isReopenFresh, FRESH_MS } from '../core/geo.js';
 import { simulate, decide, commit, normalizeOrder, eligibility, capOf, tierOf, ensureDaily, sortCases, caseKind as kindOf, rosterMap, handoverOwner, absorbExternal, reconcileTracked, TRACK_MS, backupGate } from '../core/engine.js';
@@ -1624,6 +1625,13 @@ async function doAssign(c, userId, go, other) {
       by: actor(), profile: app.profileName, geo: p.geo,
     });
     toast(`${c.CaseNumber} → ${e.name} (${rule})`, 'ok');
+    const postKind = live.kind === 'returning' && rule === 'gho' ? 'returning' : 'new';
+    try {
+      await postAssignChatter({ caseId: c.Id, userId, kind: postKind });
+    } catch (err) {
+      await store.appendLog('chatter-failed', { caseId: c.Id, caseNumber: c.CaseNumber, userId, user: e.name, detail: err.message, by: actor(), profile: app.profileName });
+      toast(`${c.CaseNumber} assigned, but the Chatter post failed: ${err.message}`, 'bad');
+    }
   } catch (err) {
     app.board.done.set(c.Id, { error: err.message });
     await store.appendLog('assign-failed', { caseId: c.Id, caseNumber: c.CaseNumber, userId, user: e.name, detail: err.message, by: actor(), profile: app.profileName });
