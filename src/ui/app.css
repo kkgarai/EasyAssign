@@ -63,10 +63,11 @@ header .muted { color: var(--header-muted); }
 header select { background: transparent; color: var(--header-text); border-color: color-mix(in srgb, var(--header-text) 30%, transparent); }
 header select option { color: var(--text); background: var(--surface); }
 header button.ghost { background: transparent; color: var(--header-text); border-color: color-mix(in srgb, var(--header-text) 30%, transparent); }
-nav { display: flex; gap: 4px; }
-.tab { background: transparent; color: var(--header-muted); border: 1px solid transparent; }
-.tab:hover { color: var(--header-text); }
-.tab.active { background: color-mix(in srgb, var(--header-text) 14%, transparent); color: var(--header-text); }
+nav.tabbar { display: flex; gap: 2px; padding: 3px; border-radius: 9px; background: color-mix(in srgb, var(--header-text) 10%, transparent); border: 1px solid color-mix(in srgb, var(--header-text) 28%, transparent); }
+.tab { font-size: 14px; font-weight: 600; letter-spacing: .3px; padding: 6px 20px; border-radius: 6px; background: transparent; color: var(--header-muted); border: 1px solid transparent; }
+.tab:hover { color: var(--header-text); background: color-mix(in srgb, var(--header-text) 12%, transparent); filter: none; }
+.tab.active { background: var(--header-text); color: var(--header); font-weight: 700; box-shadow: 0 1px 3px rgba(0, 0, 0, .35); }
+.tab:focus-visible { outline: 2px solid var(--header-text); outline-offset: 2px; }
 .profile, .theme { display: flex; gap: 6px; align-items: center; margin: 0; }
 .profile { margin-left: auto; }
 .profile select { min-width: 140px; }

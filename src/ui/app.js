@@ -302,7 +302,10 @@ async function logRoster(action, entry, detail = '') {
 // ---------- tabs / profiles ----------
 
 function showTab(name) {
-  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('.tab').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tab === name);
+    b.setAttribute('aria-selected', String(b.dataset.tab === name));
+  });
   for (const t of ['board', 'setup', 'log']) $(`tab-${t}`).hidden = t !== name;
   if (name === 'log') renderLog();
   if (name === 'setup') renderSetup();

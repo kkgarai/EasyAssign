@@ -8,10 +8,10 @@
 <body>
   <header>
     <h1 class="brand"><img class="brand-mark" src="../../icons/icon48.png" alt="" width="22" height="22"><span class="brand-text">Easy Assign</span><span class="credit" title="Easy Assign was created by Kiran Kumar Garai (kgarai@salesforce.com)">by Kiran Kumar Garai</span></h1>
-    <nav>
-      <button data-tab="board" class="tab active">Board</button>
-      <button data-tab="setup" class="tab">Setup</button>
-      <button data-tab="log" class="tab">Log</button>
+    <nav class="tabbar" role="tablist" aria-label="Sections">
+      <button data-tab="board" class="tab active" role="tab" aria-selected="true">Board</button>
+      <button data-tab="setup" class="tab" role="tab" aria-selected="false">Setup</button>
+      <button data-tab="log" class="tab" role="tab" aria-selected="false">Log</button>
     </nav>
     <div class="profile">
       <label>Profile <select id="profileSelect"></select></label>
