@@ -283,8 +283,9 @@ export function commit(state, decision, chosenId, today, roster = []) {
 }
 
 // Assignments made outside Easy Assign in the last 12 h (OrgCS, Omni, another tool) to roster engineers.
-// A New (or Reopened) one counts like an override: +1 and one skip credit, so whoever was next stays
-// next. Returning ones give +0. Each case is absorbed once, so every manager's refresh is idempotent.
+// Every one counts +1 (any GEO). A New (or Reopened) one also gives one skip credit, like an override,
+// so whoever was next stays next; a Returning one gives no skip. Each case is absorbed once, so every
+// manager's refresh is idempotent.
 export function absorbExternal(state, todayList, today) {
   const s = { ...state, credits: { ...(state.credits || {}) }, track: { ...(state.track || {}) } };
   const daily = s.daily?.date === today ? structuredClone(s.daily) : { date: today, counts: {} };
@@ -293,13 +294,16 @@ export function absorbExternal(state, todayList, today) {
   const ext = new Set(daily.ext || []);
   const ids = [];
   for (const x of todayList || []) {
-    if (x.kind !== 'new' || mine.has(x.caseId) || ext.has(x.caseId)) continue;
+    if (mine.has(x.caseId) || ext.has(x.caseId)) continue;
     if (String(s.track[x.caseId]?.u || '').slice(0, 15) === String(x.userId).slice(0, 15)) continue;
+    const isNew = x.kind === 'new';
     ext.add(x.caseId);
-    s.credits[x.userId] = (s.credits[x.userId] || 0) + 1;
     daily.counts[x.userId] = (daily.counts[x.userId] || 0) + 1;
-    daily.got = { ...(daily.got || {}), [x.userId]: (daily.got?.[x.userId] || 0) + 1 };
-    s.track[x.caseId] = { u: x.userId, c: 1, n: 1, e: 1, d: today, at: x.at || new Date().toISOString() };
+    if (isNew) {
+      s.credits[x.userId] = (s.credits[x.userId] || 0) + 1;
+      daily.got = { ...(daily.got || {}), [x.userId]: (daily.got?.[x.userId] || 0) + 1 };
+    }
+    s.track[x.caseId] = { u: x.userId, c: isNew ? 1 : 0, n: isNew ? 1 : 0, e: 1, d: today, at: x.at || new Date().toISOString() };
     ids.push(x.caseId);
   }
   daily.ext = [...ext];

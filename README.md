@@ -73,7 +73,7 @@ The forecasted engineer's name is coloured by rule: purple = Returning, blue = n
 
 
 - The board lists Sev 1 cases that are owned by a queue, match the selected Product & Topics and Success Plans, and are in scope for the selected GEO.
-- **Unassigned Cases** has three sections: **Selected GEO**, **Reopened** (Sev 1s reopened in the last 2 hours, any GEO, in a queue or held by someone who is not an active roster engineer, tagged Owner: X) and **All GEOs** (Selected GEO + Reopened + cases sent to other GEOs, the last with "No Forecasted Engineer").
+- **Unassigned Cases** has three sections: **Selected GEO**, **Reopened** (Sev 1s reopened in the last 2 hours, any GEO, in a queue or held by someone who is not an active roster engineer, tagged Owner: X) and **All Sev-1s** (Selected GEO + Reopened + cases sent to other GEOs, the last with "No Forecasted Engineer").
 - **Next Up** on the bar shows who the next New case goes to. The Engineer Load panel shows where the rotation continues from and whether Backups are in.
 - **Confirm Each Assign** (on by default, this browser only): untick to assign the suggested engineer in one click. Out-of-turn picks always ask.
 - A case someone else is assigning right now shows "X Is Assigning…" (needs the latest Apps Script).
@@ -83,7 +83,7 @@ The forecasted engineer's name is coloured by rule: purple = Returning, blue = n
 - **Auto-refresh** (on by default) scans every 5 minutes, even when the tab is in the background, as long as the tab stays open. When a scan finds cases that were not on the board in the previous scan, it shows a desktop notification (count, New/Returning split, case numbers) and a toast, and puts the count in the tab title. Clicking the notification opens the board. The first scan after opening the app or switching profile only sets the baseline. Auto-refresh only reads; it never assigns.
 - The left column holds two panes, **Unassigned Cases** and **Assignments (Last 12 h)**. Together they always fill the window height: with both open they get 50% each, and collapsing one (click its header) gives all the space to the other. Collapse state is remembered.
 - **Assignments (Last 12 h)** (left column, lower pane) lists every Sev 1 (matching Product & Topic and Success Plan, any GEO, tagged with its GEO) that a roster engineer was given in the last 12 hours **and still owns**, by anyone, tagged New or Returning, with the reason and whether it came via Easy Assign or OrgCS. Cases moved back to the queue drop off. It follows the filter.
-- New and Reopened cases assigned outside Easy Assign (OrgCS, Omni) to a roster engineer count like a manual pick: +1 and one skip in the rotation, so whoever was next stays next. Each is counted once and logged as `assign-external`. Next Up, Skip and At Capacity tags also show in the Setup roster.
+- Every case assigned outside Easy Assign (OrgCS, Omni) to a roster engineer counts +1, whatever its GEO. New and Reopened ones also give one skip in the rotation (like a manual pick), so whoever was next stays next; Returning ones give no skip. Each is counted once and logged as `assign-external`. Next Up, Skip and At Capacity tags also show in the Setup roster.
 - The **theme button** in the header cycles System (follows macOS), Light and Dark (pure black).
 - The **Engineer load** sidebar is fixed on the right and stays in view while you scroll; long rosters scroll inside it. Each engineer shows active/cap with a colour bar (green, amber at two-thirds, red at the cap), last-12 h New and Returning counts (from OrgCS), Skip ×N with when it expires, total open Sev 1s, status chips, and the **Next up** marker. **Available** hides engineers who are removed, inactive, frozen or full. **Collapse** shrinks it to names and counts. Both choices are remembered.
 - If the OrgCS write works but the shared sheet save fails, the row shows "Sheet sync pending" and the rotation change is saved on the next refresh (not counted as an outside assignment).
@@ -113,7 +113,7 @@ Checked in this order:
 5. `Preferred_Shift__c` (whatever `GHO__c` says): that shift decides.
 6. No shift: every GEO.
 
-A case whose shift is not in your GEO moves to **All GEOs** with the reason.
+A case whose shift is not in your GEO moves to **All Sev-1s** with the reason.
 
 ### Assign safety
 
@@ -189,6 +189,6 @@ Profiles, rosters, rotation and the log live only in the shared Google Sheet. On
 - **Routing Log check:** a queued case counts as handed to a GEO when its latest **Case Routing Log** has Transfer Reason **GHO**, **GEO Locate** or **Timezone** (target = the log's new Preferred Shift), even if the GHO checkbox on the case is not ticked. Otherwise the GHO checkbox + Preferred Shift rule applies. The Board hint shows e.g. "GHO To APAC (Routing Log)".
 - **Remove reasons** include **DNA (Do Not Assign)**.
 - **Remove / Add Back take effect at once**: they are saved straight to the shared sheet (no Save To Web needed) and the Board re-plans immediately, for every manager on the next sync. Other Setup edits still wait for Save To Web.
-- **Unassigned Cases → Selected GEO / All GEOs** (choice saved in this browser): Product & Topic and Success Plan always apply; this switch only changes the GEO filter. **Selected GEO** = the normal Board with forecasts. **All GEOs** adds cases handed (GHO / GEO Locate / Timezone) to a GEO you did not pick; they show **No Forecasted Engineer** with the reason, take no rotation turn, and **Assign To…** (after one confirm) counts as a manual pick (+1, skipped once). JP stays out. New-case alerts cover Selected GEO only.
+- **Unassigned Cases → Selected GEO / All Sev-1s** (choice saved in this browser): Product & Topic and Success Plan always apply; this switch only changes the GEO filter. **Selected GEO** = the normal Board with forecasts. **All GEOs** adds cases handed (GHO / GEO Locate / Timezone) to a GEO you did not pick; they show **No Forecasted Engineer** with the reason, take no rotation turn, and **Assign To…** (after one confirm) counts as a manual pick (+1, skipped once). JP stays out. New-case alerts cover Selected GEO only.
 - Every unassigned case shows a **GEO: X** tag: the shift it was handed to, else its Support Region, else **GEO: Blank**. Hover for the source.
 - **Moved after assignment:** every assignment (Easy Assign or OrgCS) is tracked for 3 days. If the case later goes back to the queue or to another engineer, the first engineer's +1 (if today) and skip credit are removed, logged as `assign-undone`; a later roster owner is counted afresh.

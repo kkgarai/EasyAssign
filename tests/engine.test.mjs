@@ -284,19 +284,19 @@ test('handover: Fri handler wins over weekend; weekend-created case goes to firs
   assert.equal(handoverOwner([own('005a', '2026-12-21T16:00:00Z'), q('2026-12-21T17:00:00Z')], byId, w), null);
   // 16-second pass-through is not handling.
   assert.equal(handoverOwner([own('005a', '2026-12-18T18:00:00Z'), own('005b', '2026-12-18T18:00:16Z'), q('2026-12-18T23:00:00Z')], byId, w).id, '005b');
-  // External New assignment: +1 and one skip credit, absorbed once.
+  // External assignment: +1 for New and Returning; New also gives one skip credit; absorbed once.
   const st = { rotation: {}, credits: {}, daily: { date: '2026-12-21', counts: {} } };
   const list = [{ caseId: 'k1', userId: '005b', kind: 'new' }, { caseId: 'k2', userId: '005c', kind: 'returning' }];
   const r1 = absorbExternal(st, list, '2026-12-21');
-  assert.deepEqual([r1.ids, r1.state.credits, r1.state.daily.counts], [['k1'], { '005b': 1 }, { '005b': 1 }]);
+  assert.deepEqual([r1.ids, r1.state.credits, r1.state.daily.counts], [['k1', 'k2'], { '005b': 1 }, { '005b': 1, '005c': 1 }]);
   assert.deepEqual(absorbExternal(r1.state, list, '2026-12-21').ids, []);
   // k1 moved back to the queue: −1 today and the skip credit is removed; then given to 005c: counted for 005c.
   const { reconcileTracked } = await import('../src/core/engine.js');
   const now = Date.now();
   const r2 = reconcileTracked(r1.state, { k1: '00Gq' }, '2026-12-21', now);
-  assert.deepEqual([r2.undone.length, r2.state.credits, r2.state.daily.counts, r2.state.track], [1, {}, {}, {}]);
+  assert.deepEqual([r2.undone.length, r2.state.credits, r2.state.daily.counts, Object.keys(r2.state.track)], [1, {}, { '005c': 1 }, ['k2']]);
   const r3 = absorbExternal(r2.state, [{ caseId: 'k1', userId: '005c', kind: 'new' }], '2026-12-21');
-  assert.deepEqual([r3.state.credits, r3.state.daily.counts], [{ '005c': 1 }, { '005c': 1 }]);
+  assert.deepEqual([r3.state.credits, r3.state.daily.counts], [{ '005c': 1 }, { '005c': 2 }]);
   // Still owned: untouched.
   assert.equal(reconcileTracked(r3.state, { k1: '005c' }, '2026-12-21', now).undone.length, 0);
   // Older than 12 h: no longer watched (dropped, nothing undone).
