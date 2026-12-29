@@ -1296,12 +1296,12 @@ async function fetchTodayAssignments(p, window) {
     data.fetchLatestRouting(ids),
     data.fetchReopenTimes(cand.filter((r) => r.Case?.Reopen_count__c > 0).map((r) => r.CaseId), new Date(sinceMs - FRESH_MS).toISOString()),
   ]);
-  const regions = regionsOf(p);
+  // Every case given to a roster engineer counts, whatever its GEO.
   const hits = cand.filter((r) => {
     const c = r.Case || {};
     c._route = routes[r.CaseId] || null;
     if (reAt[r.CaseId] && Date.parse(reAt[r.CaseId]) <= Date.parse(r.CreatedDate)) c._reopenAt = reAt[r.CaseId];
-    return !isJpCase(c) && caseInScope(c, regions, Date.parse(r.CreatedDate));
+    return true;
   });
   const hist = await data.fetchOwnerHistory(hits.map((r) => r.CaseId));
   return hits.map((r) => {
@@ -1318,7 +1318,7 @@ async function fetchTodayAssignments(p, window) {
       kind: mine ? 'returning' : 'new',
       reason: mine ? `Returning: handled ${mine.why === 'first weekend handler' ? 'first over the weekend' : 'on the last working day'} (${mine.day}) · via ${how}`
         : `${reopen ? 'Reopened' : 'New'}: counts in rotation · via ${how}`,
-      reopen,
+      reopen, geo: caseGeoLabel(r.Case || {}),
     };
   });
 }
@@ -1332,7 +1332,7 @@ function renderToday() {
   $('todayMeta').textContent = `${t.length} total · ${n} new · ${t.length - n} returning`;
   const list = app.filter === 'all' ? t : t.filter((x) => x.kind === app.filter);
   box.innerHTML = list.map((x) => `<tr>
-    <td><a class="case-num" href="${esc(recordUrl(x.caseId))}" target="_blank">${esc(x.caseNumber)}</a><div class="flags">${kindTag({}, x.kind)}${x.reopen ? '<span class="tag reopen">Reopened</span>' : ''}</div></td>
+    <td><a class="case-num" href="${esc(recordUrl(x.caseId))}" target="_blank">${esc(x.caseNumber)}</a><div class="flags">${kindTag({}, x.kind)}${x.reopen ? '<span class="tag reopen">Reopened</span>' : ''}<span class="tag geo">GEO: ${esc(x.geo || 'Blank')}</span></div></td>
     <td><div class="subject" title="${esc(x.subject || '')}">${esc(x.subject || '')}</div></td>
     <td>${esc(x.account || '')}${planTag(x.plan)}</td>
     <td>${esc(x.pt || '')}</td>
@@ -1417,11 +1417,11 @@ function renderBoard() {
   app.forecast = sim;
   const gv = ['mine', 'all', 'reopen'].includes(app.geoView) ? app.geoView : 'mine';
   $('gv-mine').textContent = notDone(sec.mine).length;
-  $('gv-all').textContent = notDone(sec.mine).length + notDone(sec.rest).length;
+  $('gv-all').textContent = notDone(sec.mine).length + notDone(sec.reopen).length + notDone(sec.rest).length;
   $('gv-reopen').textContent = notDone(sec.reopen).length;
   $('geoView').querySelector('[data-v="reopen"]').classList.toggle('alert', notDone(sec.reopen).length > 0);
   document.querySelectorAll('#geoView button').forEach((btn) => btn.classList.toggle('on', btn.dataset.v === gv));
-  const pool = gv === 'reopen' ? sec.reopen : gv === 'mine' ? sec.mine : [...sec.mine, ...sec.rest];
+  const pool = gv === 'reopen' ? sec.reopen : gv === 'mine' ? sec.mine : [...sec.reopen, ...sec.mine, ...sec.rest];
   const poolPending = notDone(pool);
   const byAge = (x, y) => String(x.CreatedDate).localeCompare(String(y.CreatedDate));
   const all = [...sortCases(poolPending.filter((c) => !c._other), ctx()), ...poolPending.filter((c) => c._other).sort(byAge), ...pool.filter((c) => b.done.has(c.Id))];
