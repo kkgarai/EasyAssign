@@ -1793,7 +1793,8 @@ async function init() {
     document.querySelectorAll('#loadView button').forEach((btn) => btn.classList.toggle('on', btn.dataset.v === app.loadView));
     const collapsed = !!app.settings.loadCollapsed;
     document.querySelector('.split').classList.toggle('load-collapsed', collapsed);
-    $('loadToggle').innerHTML = `<span class="chev">▾</span> ${collapsed ? 'Expand' : 'Collapse'}`;
+    $('loadToggle').innerHTML = collapsed ? '<span class="chev">«</span>' : 'Collapse <span class="chev">»</span>';
+    $('loadToggle').title = collapsed ? 'Expand Engineer Load' : 'Collapse Engineer Load to the side';
     $('loadToggle').setAttribute('aria-expanded', String(!collapsed));
   };
   syncLoadUi();
@@ -1848,11 +1849,14 @@ async function init() {
       syncPanes();
     };
   }
-  $('loadToggle').onclick = async () => {
+  const toggleLoad = async () => {
     app.settings.loadCollapsed = !app.settings.loadCollapsed;
     await store.saveSettings(app.settings);
     syncLoadUi();
   };
+  $('loadToggle').onclick = (ev) => { ev.stopPropagation(); toggleLoad(); };
+  // Collapsed strip: a click anywhere on it expands the panel.
+  $('loadPanel').onclick = () => { if (app.settings.loadCollapsed) toggleLoad(); };
   app.geoView = ['all', 'reopen'].includes(app.settings.geoView) ? app.settings.geoView : 'mine';
   $('confirmAssign').checked = app.settings.confirmAssign !== false;
   $('confirmAssign').onchange = async () => { app.settings.confirmAssign = $('confirmAssign').checked; await store.saveSettings(app.settings); };

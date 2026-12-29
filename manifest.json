@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Easy Assign",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Sev 1 round-robin and GHO-aware assignment helper for OrgCS. Created by Kiran Kumar Garai.",
   "permissions": [
     "storage",
