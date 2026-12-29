@@ -1234,10 +1234,13 @@ function notifyNewCases(cases) {
   const fresh = cases.filter((c) => !prev.has(c.Id));
   app.freshIds = new Set(fresh.map((c) => c.Id));
   if (!fresh.length || !$('alertSound').checked) return;
-  const ret = fresh.filter((c) => caseKind(c) === 'returning').length;
-  const title = `${fresh.length} New Sev 1 Case${fresh.length > 1 ? 's' : ''} On The Board`;
-  const nums = fresh.slice(0, 5).map((c) => c.CaseNumber).join(', ') + (fresh.length > 5 ? ` +${fresh.length - 5} more` : '');
-  const message = `${fresh.length - ret} New · ${ret} Returning\n${nums}`;
+  const re = fresh.filter((c) => c._reopen).length;
+  const ret = fresh.filter((c) => !c._reopen && caseKind(c) === 'returning').length;
+  const title = re === fresh.length
+    ? `${re} Reopened Sev 1 Case${re > 1 ? 's' : ''}`
+    : `${fresh.length} New Sev 1 Case${fresh.length > 1 ? 's' : ''} On The Board${re ? ` (${re} Reopened)` : ''}`;
+  const nums = fresh.slice(0, 5).map((c) => `${c.CaseNumber}${c._reopen ? ' (Reopened)' : ''}`).join(', ') + (fresh.length > 5 ? ` +${fresh.length - 5} more` : '');
+  const message = `${fresh.length - ret - re} New · ${ret} Returning · ${re} Reopened\n${nums}`;
   showNewAlert(title, fresh);
   chime();
   document.title = `(${fresh.length}) Easy Assign`;
@@ -1656,7 +1659,7 @@ function showNewAlert(title, fresh) {
   $('naList').innerHTML = fresh.slice(0, 8).map((c) => {
     const d = fc?.get(c.Id);
     return `<li><a href="${esc(recordUrl(c.Id))}" target="_blank">${esc(c.CaseNumber)}</a>
-      ${kindTag(c)} <span class="na-sub">${esc(c.Subject || '')}</span>
+      ${c._reopen ? reopenTag(c) : kindTag(c)} <span class="na-sub">${esc(c.Subject || '')}</span>
       ${d?.userId ? `<span class="muted small">→ ${esc(byName(d.userId))}</span>` : ''}</li>`;
   }).join('') + (fresh.length > 8 ? `<li class="muted small">+${fresh.length - 8} more</li>` : '');
   $('newAlert').hidden = false;
