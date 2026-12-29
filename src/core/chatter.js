@@ -6,15 +6,14 @@ const fmtLeft = (ms) => {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 };
 
-// SLA = the exact Case.SE_Initial_Response_Status__c value. Only In Progress adds a time: left to
-// Case.SE_Target_Response__c, or "over" once past it. Blank shows Not Set.
+// SLA = the exact Case.SE_Initial_Response_Status__c value. Only In Progress adds the time left to
+// Case.SE_Target_Response__c (OrgCS flips the status to Violated once past it). Blank shows Not Set.
 export function slaText(status, target, now = Date.now()) {
   const st = String(status || '').trim();
   if (!st) return 'Not Set';
   if (st !== 'In Progress') return st;
   const left = target ? Date.parse(target) - now : NaN;
-  if (!Number.isFinite(left)) return st;
-  return left >= 0 ? `${st} (${fmtLeft(left)})` : `${st} (${fmtLeft(-left)} over)`;
+  return Number.isFinite(left) && left > 0 ? `${st} (${fmtLeft(left)})` : st;
 }
 
 const text = (t) => ({ type: 'Text', text: t });

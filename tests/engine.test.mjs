@@ -455,7 +455,7 @@ test('chatter: SLA text and post body', async () => {
   assert.equal(slaText('Completed After Violation', '2026-12-30T08:00:00Z', now), 'Completed After Violation');
   assert.equal(slaText('In Progress', null, now), 'In Progress');
   assert.equal(slaText('In Progress', '2026-12-30T12:15:30Z', now), 'In Progress (2h 16m)');
-  assert.equal(slaText('In Progress', '2026-12-30T09:30:00Z', now), 'In Progress (0h 30m over)');
+  assert.equal(slaText('In Progress', '2026-12-30T09:30:00Z', now), 'In Progress');
   const b = chatterBody({ caseId: '500x', userId: '005a', managerId: '005m', kind: 'returning', sla: 'Met' });
   const flat = b.body.messageSegments.map((x) => x.text ?? (x.id ? `@${x.id}` : x.type === 'MarkupEnd' ? '\n' : '')).join('');
   assert.equal(flat, 'Hi @005a, A Returning Sev-1 case has been assigned to you. Please prioritise!!!\nSLA : Met\nFYI: @005m\nThanks!!!\n');

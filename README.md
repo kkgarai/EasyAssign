@@ -130,7 +130,7 @@ When you click **Assign**, the extension:
    > FYI: @Manager
    > Thanks!!!
 
-   **New** or **Returning** follows the assignment. **SLA** shows the exact value of the case's Initial Response status (`SE_Initial_Response_Status__c`), such as Met, Violated or Completed After Violation. Only **In Progress** adds a time: the time left to the Response Target (`SE_Target_Response__c`), for example `In Progress (2h 16m)`, or `In Progress (0h 30m over)` once past it. A blank status shows Not Set. If the post fails, the assignment stays, the error is shown and logged as `chatter-failed`.
+   **New** or **Returning** follows the assignment. **SLA** shows the exact value of the case's Initial Response status (`SE_Initial_Response_Status__c`), such as Met, Violated or Completed After Violation. Only **In Progress** adds a time: the time left to the Response Target (`SE_Target_Response__c`), for example `In Progress (2h 16m)`. A blank status shows Not Set. If the post fails, the assignment stays, the error is shown and logged as `chatter-failed`.
 
 If a trigger, flow or Omni overrides the change, the failure is shown and logged.
 
