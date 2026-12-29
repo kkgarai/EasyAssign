@@ -1294,14 +1294,14 @@ const claimTag = (c) => { const n = app.claims?.get(c.Id); return n ? `<span cla
 // Returning if the engineer was its handover owner (previous shift / weekend), else New. Reopened = New.
 async function fetchTodayAssignments(p, window) {
   const sinceMs = Date.now() - TRACK_MS;
-  const rows = await data.fetchTodayOwnerChanges(p.taxonomyIds, new Date(sinceMs).toISOString());
+  // Every roster engineer (the selected managers' teams), any Product & Topic / Success Plan / GEO.
+  const rows = await data.fetchTodayOwnerChanges(p.roster.map((e) => e.id), new Date(sinceMs).toISOString());
   const byId = rosterMap(p.roster);
   const match = (v) => [...byId.keys()].find((id) => id.slice(0, 15) === String(v).slice(0, 15));
   const nameRows = new Map(rows.filter((r) => !/^(005|00G)/.test(String(r.NewValue))).map((r) => [`${r.CaseId}|${r.CreatedDate}`, r]));
   const latest = new Map();
   for (const r of rows) if (/^(005|00G)/.test(String(r.NewValue)) && !latest.has(r.CaseId)) latest.set(r.CaseId, r); // rows are newest first
   const cand = [...latest.values()].filter((r) => String(r.NewValue).startsWith('005') && match(r.NewValue)
-    && planIn(p.plans, r.Case?.Case_Support_level__c)
     && String(r.Case?.OwnerId || '').slice(0, 15) === String(r.NewValue).slice(0, 15));
   const ids = cand.map((r) => r.CaseId);
   const [routes, reAt] = await Promise.all([

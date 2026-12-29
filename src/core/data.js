@@ -144,11 +144,13 @@ export async function fetchOwnerHistory(caseIds) {
 // Two steps: CaseHistory filtered through Case.CaseRoutingTaxonomy__c times out on wide scopes,
 // so first find the Sev 1s touched today (Case index), then read their owner history by CaseId.
 // NewValue cannot be filtered in SOQL, so roster matching happens in the caller.
-export async function fetchTodayOwnerChanges(taxonomyIds, sinceIso) {
-  if (!taxonomyIds.length) return [];
-  const cases = await inChunks(taxonomyIds, (ids) =>
+// Sev 1s now owned by any of userIds and touched since sinceIso (any Product & Topic, Success Plan or GEO),
+// with their Owner changes since then.
+export async function fetchTodayOwnerChanges(userIds, sinceIso) {
+  if (!userIds.length) return [];
+  const cases = await inChunks(userIds, (ids) =>
     'SELECT Id, CaseNumber, Subject, Account.Name, CreatedDate, CaseRoutingTaxonomy_Name__c, Case_Support_level__c, GHO__c, Preferred_Shift__c, Support_Region__c, Reopen_count__c, OwnerId, Owner.Type FROM Case ' +
-    `WHERE Severity_Level__c = ${soqlStr(SEV1)} AND CaseRoutingTaxonomy__c IN (${ids}) AND LastModifiedDate >= ${sinceIso} LIMIT 2000`,
+    `WHERE Severity_Level__c = ${soqlStr(SEV1)} AND OwnerId IN (${ids}) AND LastModifiedDate >= ${sinceIso} LIMIT 2000`,
   );
   if (!cases.length) return [];
   const byId = new Map(cases.map((c) => [c.Id, c]));
