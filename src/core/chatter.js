@@ -6,18 +6,15 @@ const fmtLeft = (ms) => {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 };
 
-// SLA from Case.SE_Initial_Response_Status__c. In Progress = Pending, with the time left to
-// Case.SE_Target_Response__c (Response Target) when it is set.
+// SLA = the exact Case.SE_Initial_Response_Status__c value. Only In Progress adds a time: left to
+// Case.SE_Target_Response__c, or "over" once past it. Blank shows Not Set.
 export function slaText(status, target, now = Date.now()) {
   const st = String(status || '').trim();
-  if (st === 'Met') return 'Met';
-  if (st === 'Violated' || st === 'Completed After Violation') return 'Violated';
-  if (st === 'In Progress') {
-    const left = target ? Date.parse(target) - now : NaN;
-    if (!Number.isFinite(left)) return 'Pending';
-    return left > 0 ? `Pending (${fmtLeft(left)})` : 'Violated';
-  }
-  return st || 'Not Set';
+  if (!st) return 'Not Set';
+  if (st !== 'In Progress') return st;
+  const left = target ? Date.parse(target) - now : NaN;
+  if (!Number.isFinite(left)) return st;
+  return left >= 0 ? `${st} (${fmtLeft(left)})` : `${st} (${fmtLeft(-left)} over)`;
 }
 
 const text = (t) => ({ type: 'Text', text: t });
