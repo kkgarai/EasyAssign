@@ -1735,7 +1735,7 @@ function paintOnline(list, note) {
   const el = $('onlineBadge');
   if (!list) { el.hidden = true; return; } // older Apps Script: no live sync, nothing to show
   const names = [...new Map(list.map((x) => [x.user, x.name])).values()];
-  el.hidden = false;
+  el.hidden = !names.length;
   el.textContent = `● ${names.length} Online`;
   el.title = `On this profile now:\n${names.join('\n')}`;
 }
