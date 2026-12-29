@@ -1335,13 +1335,6 @@ async function fetchTodayAssignments(p, window) {
   });
 }
 
-// Stable hue per engineer, so the same person has the same colour on every row.
-function nameHue(key) {
-  let h = 0;
-  for (const ch of String(key || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return (h * 137) % 360;
-}
-
 function renderToday() {
   const t = app.board?.today;
   const box = $('todayRows');
@@ -1355,7 +1348,7 @@ function renderToday() {
     <td><div class="subject" title="${esc(x.subject || '')}">${esc(x.subject || '')}</div></td>
     <td>${esc(x.account || '')}${planTag(x.plan)}</td>
     <td>${esc(x.pt || '')}</td>
-    <td><strong class="assignee" style="--h:${nameHue(x.userId || x.user)}">${esc(x.user)}</strong><div class="muted small">from ${esc(x.from || '—')}</div>${x.reason ? `<div class="reason">${esc(x.reason)}</div>` : ''}</td>
+    <td><strong class="assignee">${esc(x.user)}</strong><div class="muted small">from ${esc(x.from || '—')}</div>${x.reason ? `<div class="reason">${esc(x.reason)}</div>` : ''}</td>
     <td class="small" title="${esc(fmtUtc(x.at))}">${esc(fmtShort(x.at))}<div class="muted">by ${esc(x.by)}</div></td>
   </tr>`).join('') || '<tr><td colspan="6" class="muted">No assignments to roster engineers in the last 12 hours.</td></tr>';
 }
