@@ -79,6 +79,8 @@ nav.tabbar { display: flex; gap: 2px; padding: 3px; border-radius: 9px; backgrou
 .profile > label { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--header-muted); font-weight: 600; white-space: nowrap; }
 .profile > label > select { display: inline-block; width: auto; margin: 0; }
 .tag[hidden] { display: none; }
+.assignee { color: hsl(var(--h, 215) 75% 32%); }
+:root[data-theme="dark"] .assignee { color: hsl(var(--h, 215) 85% 70%); }
 header .tag { margin: 0; line-height: 1.6; }
 .profile select { min-width: 140px; }
 .theme select { display: inline; width: auto; margin: 0; }
