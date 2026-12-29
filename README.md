@@ -24,6 +24,7 @@ The Setup tab fits the window, split 50/50: the top half holds the Scope and Man
 3. **Import From Sheet (optional).** In the Roster card, click **Import From Sheet**. A popup takes a CSV file or a Google Sheet link with the columns `Email` (or `Name`), `Role` (Primary or Backup) and `Order`.
 4. **Roster.**
    - Drag rows to set the order.
+   - **Sort A–Z** re-sorts the whole roster by name: Primaries A–Z, then Backups A–Z. New engineers from a manager added later otherwise go to the bottom of the Primaries. The rotation continues after whoever got the last case. Goes to the draft until **Save To Web**.
    - Mark each engineer as Primary or Backup.
    - Set a per-engineer capacity override if needed.
    - **Remove** opens a popup with a reason list (PTO / Leave, Sick, On Chat, Training, Meeting / Event, Escalation / Swarm Duty, Shift Change, Other) with a free-text box. Pick a reason, type one, or both. The removal is logged and lasts until **Add Back**. To take someone off for good, use **Clear Roster** or rebuild the roster.

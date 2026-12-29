@@ -461,3 +461,9 @@ test('chatter: SLA text and post body', async () => {
   assert.equal(flat, 'Hi @005a, A Returning Sev-1 case has been assigned to you. Please prioritise!!!\nSLA : Met\nFYI: @005m\nThanks!!!\n');
   assert.equal(b.visibility, 'InternalUsers');
 });
+
+test('sortByName: Primaries A–Z then Backups A–Z', async () => {
+  const { sortByName } = await import('../src/core/engine.js');
+  const r = [E('c'), E('b', 'backup'), E('a'), E('d', 'backup'), { ...E('e'), name: 'aa' }];
+  assert.deepEqual(sortByName(r).map((e) => e.id), ['a', 'e', 'c', 'b', 'd']);
+});

@@ -3,7 +3,7 @@ import * as data from '../core/data.js';
 import { postAssignChatter } from '../core/chatter.js';
 import * as store from '../core/store.js';
 import { regionsOf, homeGeo, regionLabel, BLANK, GEO_MAP, OUT_OF_SCOPE, caseInScope, scopeWhy, caseGeoLabel, isJpCase, isReopenFresh, FRESH_MS } from '../core/geo.js';
-import { simulate, decide, commit, normalizeOrder, eligibility, capOf, tierOf, ensureDaily, sortCases, caseKind as kindOf, rosterMap, handoverOwner, absorbExternal, reconcileTracked, TRACK_MS, backupGate } from '../core/engine.js';
+import { simulate, decide, commit, normalizeOrder, sortByName, eligibility, capOf, tierOf, ensureDaily, sortCases, caseKind as kindOf, rosterMap, handoverOwner, absorbExternal, reconcileTracked, TRACK_MS, backupGate } from '../core/engine.js';
 import { referenceWindow } from '../core/days.js';
 import { shiftTable, shiftState, shiftBlock, fmtMins, CUTOFF_DEFAULT, SHIFT_DEFAULTS } from '../core/shifts.js';
 import { rosterRowsFromCsv, googleSheetCsvUrl, toCsv } from '../core/csv.js';
@@ -850,6 +850,14 @@ function bindShiftDialog() {
 function bindSetup() {
   bindRemoveDialog();
   bindShiftDialog();
+  $('sortRoster').onclick = async () => {
+    if (!S().roster.length) return toast('The roster is empty.');
+    if (!confirm('Re-sort the roster alphabetically?\n\nPrimaries A–Z, then Backups A–Z. The rotation continues after whoever got the last case. Goes to the draft until Save To Web.')) return;
+    S().roster = sortByName(S().roster);
+    await logDraft('sort', null, 'roster sorted A–Z');
+    renderRoster();
+    toast('Roster sorted A–Z. Save To Web to share it.', 'ok');
+  };
   $('openImport').onclick = () => { $('sheetResult').innerHTML = ''; $('importDlg').showModal(); };
   $('importClose').onclick = () => $('importDlg').close();
   $('importDlg').addEventListener('click', (ev) => { if (ev.target === $('importDlg')) $('importDlg').close(); });

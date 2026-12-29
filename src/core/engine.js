@@ -54,6 +54,12 @@ export function normalizeOrder(roster) {
   return [...roster.filter((e) => tierOf(e) === 'primary'), ...roster.filter((e) => tierOf(e) === 'backup')];
 }
 
+// Primaries A–Z, then Backups A–Z (by name).
+export function sortByName(roster) {
+  const by = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
+  return [...roster.filter((e) => tierOf(e) === 'primary').sort(by), ...roster.filter((e) => tierOf(e) === 'backup').sort(by)];
+}
+
 export const tierIds = (roster, tier) => roster.filter((e) => tierOf(e) === tier).map((e) => e.id);
 
 function startIndex(ids, ptr) {
