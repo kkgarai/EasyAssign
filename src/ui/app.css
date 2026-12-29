@@ -132,7 +132,7 @@ tbody tr:has(.tag.new) td:first-child { box-shadow: inset 4px 0 0 var(--new); }
 
 /* Board */
 .split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 26vw, 420px); grid-template-rows: minmax(0, 1fr); gap: 12px; align-items: stretch; }
-/* Left column: board and Today's assignments stack and take whatever width is left. */
+/* Left column: board and the 12 h assignments stack and take whatever width is left. */
 .left-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; }
 /* Two stacked panes share 100% of the column: both open = 50/50; a collapsed pane shrinks
    to its header and the other takes the rest. */
@@ -367,3 +367,16 @@ a.case-num:hover { text-decoration: underline; }
 .cases .flags { margin-top: 3px; line-height: 1; }
 .cases .flags .tag { font-size: 9.5px; padding: 1px 5px; letter-spacing: .3px; margin: 0 3px 0 0; }
 header h1.brand .credit { font-size: 11px; font-weight: 500; letter-spacing: 0; line-height: 1; color: var(--header-muted); white-space: nowrap; margin-left: 2px; }
+
+.tag.reopen { --c: var(--bad); }
+.tag.owner { --c: var(--warn); text-transform: none; letter-spacing: 0; }
+.tag.claim { --c: var(--credit); text-transform: none; letter-spacing: 0; }
+.next-banner { font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 4px; border: 1px solid var(--ok); color: var(--ok); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40vw; }
+.rot-note { padding: 4px 10px 6px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.rot-note:empty { display: none; }
+.rot-note strong { color: var(--text); }
+.setup-check { flex: none; margin: 0 0 8px; font-size: 12px; display: flex; gap: 14px; flex-wrap: wrap; }
+.setup-check .ok { color: var(--ok); font-weight: 700; }
+.setup-check .no { color: var(--bad); font-weight: 700; }
+.block-label { display: block; margin-top: 8px; font-size: 12px; }
+.seg button.alert:not(.on) { color: var(--bad); font-weight: 800; }

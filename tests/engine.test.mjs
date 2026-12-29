@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pickRotation, decide, commit, simulate, buildLoad, lastRosterOwner, rosterMap, sortCases, normalizeOrder } from '../src/core/engine.js';
-import { caseGeo } from '../src/core/geo.js';
 import { referenceWindow, previousWorkingDay, startOfDay } from '../src/core/days.js';
 import { rosterRowsFromCsv, googleSheetCsvUrl, toCsv, parseCsv } from '../src/core/csv.js';
 
@@ -160,15 +159,6 @@ test('lastRosterOwner matches 15/18-char ids and reports window', () => {
   assert.deepEqual(lo, { id: '005000000000009AAA', from: '2026-12-21T17:09:17Z', until: '2026-12-24T00:40:21Z' });
 });
 
-test('geo mapping: GHO uses Preferred_Shift__c, JP excluded, blanks unmapped', () => {
-  assert.equal(caseGeo({ GHO__c: true, Preferred_Shift__c: 'EMEA', Support_Region__c: 'IST' }), 'EMEA');
-  assert.equal(caseGeo({ GHO__c: false, Preferred_Shift__c: 'EMEA', Support_Region__c: 'AMER-PST' }), 'AMER');
-  assert.equal(caseGeo({ GHO__c: true, Preferred_Shift__c: null, Support_Region__c: 'IST' }), 'APAC');
-  assert.equal(caseGeo({ Support_Region__c: 'LATAM' }), 'AMER');
-  assert.equal(caseGeo({ Support_Region__c: 'JP' }), 'EXCLUDED');
-  assert.equal(caseGeo({ Support_Region__c: null }), 'UNMAPPED');
-});
-
 test('csv roster parsing', () => {
   const rows = rosterRowsFromCsv('\uFEFFName,Email,Role,Order\r\n"Rana, Ashish",A@X.com,Backup,2\nB,b@x.com,primary,1\n,,,\nC,,,\n');
   assert.deepEqual(rows.map((r) => [r.name, r.email, r.role]), [['B', 'b@x.com', 'primary'], ['Rana, Ashish', 'a@x.com', 'backup'], ['C', '', 'primary']]);
@@ -324,34 +314,124 @@ test('decide: unavailable returning owner falls to rotation with next-option alt
 });
 
 test('multi-select regions: blank caught, old geo profiles keep working', async () => {
-  const { regionsOf, regionIn, caseRegion, homeGeo, BLANK } = await import('../src/core/geo.js');
+  const { regionsOf, homeGeo, BLANK } = await import('../src/core/geo.js');
   assert.deepEqual(regionsOf({ geo: 'EMEA' }), ['EMEA']);
-  const regs = ['AMER-PST', 'IST', BLANK];
-  assert.ok(regionIn(regs, caseRegion({ Support_Region__c: null })));
-  assert.ok(regionIn(regs, caseRegion({ GHO__c: true, Preferred_Shift__c: 'IST', Support_Region__c: 'EMEA' })));
-  assert.ok(!regionIn(regs, caseRegion({ Support_Region__c: 'EMEA' })));
-  assert.ok(!regionIn(['JP', 'AMER'], caseRegion({ Support_Region__c: 'JP' })));
   assert.deepEqual(regionsOf({ regions: ['JP'], geo: 'EMEA' }), ['EMEA']);
   assert.equal(homeGeo(['AMER-PST', 'AMER-EST', 'IST']), 'AMER');
   assert.equal(homeGeo(['IST', 'APAC']), 'APAC');
   assert.equal(homeGeo([BLANK]), 'AMER');
 });
 
-test('board scope: GHO by Preferred_Shift__c, everything else open to all geos, JP never', async () => {
-  const { caseInScope } = await import('../src/core/geo.js');
+test('board scope: Routing Log shift wins; 2 h open-to-all for new cases; Preferred Shift after; blank stays; JP never', async () => {
+  const { caseInScope, scopeWhy } = await import('../src/core/geo.js');
   const regs = ['AMER-PST', 'AMER-EST'];
-  assert.ok(caseInScope({ GHO__c: true, Preferred_Shift__c: 'AMER-PST', Support_Region__c: 'IST' }, regs));
-  assert.ok(!caseInScope({ GHO__c: true, Preferred_Shift__c: 'EMEA', Support_Region__c: 'AMER-PST' }, regs));
-  assert.ok(caseInScope({ GHO__c: false, Support_Region__c: 'IST' }, regs));
-  assert.ok(caseInScope({ GHO__c: false, Support_Region__c: null }, regs));
-  assert.ok(caseInScope({ GHO__c: true, Preferred_Shift__c: null, Support_Region__c: 'EMEA' }, regs));
-  assert.ok(!caseInScope({ GHO__c: false, Support_Region__c: 'JP' }, regs));
-  assert.ok(!caseInScope({ GHO__c: true, Preferred_Shift__c: 'JP' }, ['JP', ...regs]));
-  // GHO__c false, but Routing Log says GHO EMEA → APAC: hidden unless APAC is picked.
-  const gho = { GHO__c: false, Preferred_Shift__c: 'APAC', Support_Region__c: 'IST', _route: { Transfer_Reason__c: 'GHO', Preferred_Shift_New_Value__c: 'APAC' } };
-  assert.ok(!caseInScope(gho, regs));
-  assert.ok(caseInScope(gho, ['APAC']));
-  assert.ok(caseInScope({ ...gho, _route: { Transfer_Reason__c: 'Chat/Voice' } }, regs));
+  const now = Date.parse('2026-12-30T18:00:00Z');
+  const young = '2026-12-30T17:30:00Z';
+  const old = '2026-12-30T15:00:00Z';
+  const rl = (reason, shift) => ({ Transfer_Reason__c: reason, Preferred_Shift_New_Value__c: shift });
+  // Under 2 h: open to all unless a Routing Log entry set a shift.
+  assert.ok(caseInScope({ CreatedDate: young, Preferred_Shift__c: 'EMEA' }, regs, now));
+  assert.ok(!caseInScope({ CreatedDate: young, _route: rl('GHO', 'EMEA') }, regs, now));
+  assert.ok(caseInScope({ CreatedDate: young, _route: rl('Topic Change', 'AMER-EST') }, regs, now));
+  assert.match(scopeWhy({ CreatedDate: young }, now), /New Sev 1 · Open To All \(1h 30m left\)/);
+  // 2 h and older: Preferred Shift decides whatever GHO__c says; blank stays.
+  assert.ok(!caseInScope({ CreatedDate: old, GHO__c: false, Preferred_Shift__c: 'EMEA' }, regs, now));
+  assert.ok(caseInScope({ CreatedDate: old, GHO__c: false, Preferred_Shift__c: 'AMER-PST' }, regs, now));
+  assert.ok(caseInScope({ CreatedDate: old, Preferred_Shift__c: null, Support_Region__c: 'IST' }, regs, now));
+  // Any Transfer Reason with a shift counts.
+  assert.ok(!caseInScope({ CreatedDate: old, Preferred_Shift__c: 'AMER-PST', _route: rl('Dispatched', 'APAC') }, regs, now));
+  assert.equal(scopeWhy({ CreatedDate: old, _route: rl('Topic Change', 'EMEA') }, now), 'Topic Change → EMEA (Routing Log)');
+  // Reopened in the last 2 h: open to all, even when routed elsewhere.
+  assert.ok(caseInScope({ CreatedDate: old, _reopenAt: young, _route: rl('GHO', 'EMEA') }, regs, now));
+  // JP never, even when new or reopened.
+  assert.ok(!caseInScope({ CreatedDate: young, Support_Region__c: 'JP' }, regs, now));
+  assert.ok(!caseInScope({ CreatedDate: old, _reopenAt: young, Preferred_Shift__c: 'JP' }, ['JP', ...regs], now));
+});
+
+test('backups locked until every Primary had a New case today or is unavailable; then one round robin', async () => {
+  const { backupGate } = await import('../src/core/engine.js');
+  const roster = normalizeOrder([E('a'), E('b'), E('x', 'backup'), E('y', 'backup')]);
+  let state = { rotation: {}, credits: {}, daily: { date: today, counts: {} } };
+  const seq = [];
+  for (let k = 0; k < 6; k++) { const r = assignNew(state, roster); seq.push(r.d.userId); state = r.state; }
+  assert.deepEqual(seq, ['a', 'b', 'x', 'y', 'a', 'b']);
+  // An unavailable Primary counts as covered.
+  const st2 = { rotation: { primary: { id: 'a', index: 0 }, all: { id: 'a', index: 0 } }, credits: {}, daily: { date: today, counts: {}, got: { a: 1 } } };
+  const ctx2 = { ...base(roster, { load: { b: { active: 3 } } }), ...st2 };
+  assert.equal(backupGate(ctx2).open, true);
+  assert.equal(pickRotation(ctx2).id, 'x');
+  // Returning (gho) does not cover; override does.
+  const ctx3 = { ...base(roster), ...st2 };
+  assert.deepEqual(backupGate(ctx3).uncovered, ['b']);
+  // b gets an out-of-turn case while a is suggested (pointer after b).
+  const st3 = { ...st2, rotation: { primary: { id: 'b', index: 1 } } };
+  const sug = decide({ Id: 'q' }, { ...base(roster), ...st3 });
+  assert.equal(sug.userId, 'a');
+  const ov = commit(st3, sug, 'b', today, roster);
+  assert.equal(ov.rule, 'override');
+  assert.equal(backupGate({ ...base(roster), ...ov.state }).open, true);
+  // Next day: back to Primaries first, pointer carries over (after b → a).
+  const next = { ...state, daily: { date: '2026-12-25', counts: {} } };
+  assert.equal(decide({ Id: 'n' }, { ...base(roster), ...next, daily: next.daily }).userId, 'a');
+  assert.equal(pickRotation({ ...base(roster), ...next }).phase, 'primary');
+});
+
+test('reopened case is assigned like a New case: no returning owner, rotation, override gives a skip', () => {
+  const roster = [E('005a'), E('005b')];
+  const history = { r: [{ NewValue: '005b', CreatedDate: '2026-12-23T10:00:00Z' }, { NewValue: '00Gq', CreatedDate: '2026-12-23T20:00:00Z' }] };
+  const ctx = base(roster, { history });
+  assert.equal(decide({ Id: 'r' }, ctx).rule, 'gho');
+  const d = decide({ Id: 'r', _reopen: true }, ctx);
+  assert.deepEqual([d.userId, d.rule, d.kind], ['005a', 'rotation', 'new']);
+  assert.match(d.reason, /^Reopened · /);
+  const ov = commit({ rotation: {}, credits: {}, daily: { date: today, counts: {} } }, d, '005b', today, roster);
+  assert.deepEqual([ov.rule, ov.state.credits['005b'], ov.state.daily.got['005b']], ['override', 1, 1]);
+});
+
+test('skip credits: using one marks that override; undoing another case keeps an owed skip', async () => {
+  const { reconcileTracked } = await import('../src/core/engine.js');
+  const roster = ['a', 'b', 'c'].map((x) => E(x));
+  const now = Date.now();
+  const iso = (m) => new Date(now - m * 60000).toISOString();
+  let st = { rotation: { primary: { id: 'c', index: 2 } }, credits: { a: 2 }, daily: { date: today, counts: { a: 2 } },
+    track: { k1: { u: 'a', c: 1, n: 1, d: today, at: iso(60) }, k2: { u: 'a', c: 1, n: 1, d: today, at: iso(30) } } };
+  const d = decide({ Id: 'k3' }, { ...base(roster), ...st });
+  assert.equal(d.userId, 'b'); // a skipped once
+  st = commit(st, d, 'b', today, roster).state;
+  assert.deepEqual([st.credits.a, st.track.k1.c, st.track.k2.c], [1, 0, 1]);
+  // k1 (the used one) moves away: the skip still owed for k2 stays.
+  const r = reconcileTracked(st, { k1: '00Gq' }, today, now);
+  assert.equal(r.state.credits.a, 1);
+});
+
+test('returning by shift hours: each engineer checked against their own previous shift; holidays skipped', async () => {
+  const { handoverOwner } = await import('../src/core/engine.js');
+  const { shiftWindow } = await import('../src/core/shifts.js');
+  const T2 = shiftTable();
+  const P = E('005p', 'primary', { shift: 'PST' });
+  const N = E('005n', 'primary', { shift: 'EST' });
+  const byId = rosterMap([P, N]);
+  const now = Date.parse('2026-12-30T18:00:00Z'); // Wed 10:00 LA, 13:00 NY
+  const w = { ...referenceWindow(LA, now), shifts: T2 };
+  const q = (t) => ({ NewValue: '00Gq', CreatedDate: t });
+  const own = (id, t) => ({ NewValue: id, CreatedDate: t });
+  // P held it Tue 10:00–12:00 LA (in shift): Returning.
+  assert.equal(handoverOwner([own('005p', '2026-12-29T18:00:00Z'), q('2026-12-29T20:00:00Z')], byId, w)?.id, '005p');
+  // P held it Tue 19:00–21:00 LA (after shift): New.
+  assert.equal(handoverOwner([own('005p', '2026-12-30T03:00:00Z'), q('2026-12-30T05:00:00Z')], byId, w), null);
+  // N held it Tue 16:00–16:30 NY (in EST shift, after PST-day midnight logic would differ): Returning.
+  assert.equal(handoverOwner([own('005n', '2026-12-29T21:00:00Z'), q('2026-12-29T21:30:00Z')], byId, w)?.id, '005n');
+  // Monday: weekend holder counts as first weekend handler.
+  const mon = Date.parse('2026-12-28T18:00:00Z');
+  const wm = { ...referenceWindow(LA, mon), shifts: T2 };
+  const h = handoverOwner([own('005p', '2026-12-26T18:00:00Z'), q('2026-12-26T20:00:00Z')], byId, wm);
+  assert.deepEqual([h?.id, h?.why], ['005p', 'first weekend handler']);
+  // Holiday: Fri 1 Jan off → Monday 4 Jan looks back to Thu 31 Dec.
+  const sw = shiftWindow(P, T2, Date.parse('2027-01-04T18:00:00Z'), ['2027-01-01']);
+  assert.equal(sw.refDay, '2026-12-31');
+  // No shift: calendar-day window.
+  const X = E('005x');
+  assert.equal(handoverOwner([own('005x', '2026-12-30T03:00:00Z'), q('2026-12-30T05:00:00Z')], rosterMap([X]), w)?.id, '005x');
 });
 
 test('reconcileTracked keeps only the last 12 h and drops unbacked skip credits', async () => {

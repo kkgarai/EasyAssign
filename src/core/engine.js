@@ -1,15 +1,16 @@
-import { shiftBlock } from './shifts.js';
+import { shiftBlock, shiftWindow } from './shifts.js';
 // Pure assignment logic. No chrome / network access, so it can be unit tested in Node.
 //
 // Roster entry: { id, name, role: 'primary'|'backup', removed: null|{reason,by,at},
 //                 inactive?: bool, frozen?: bool, capOverride?: number }
 // Load:         { [userId]: { active, total, byStatus: { [status]: n } } }
-// State:        { rotation: { primary: ptr|null, backup: ptr|null }, credits: { [userId]: n },
-//                 daily: { date, counts: { [userId]: n } },   ptr = { id, index }
-//                 track: { [caseId]: { u: userId, c: 1|0 (skip credit given), d: 'YYYY-MM-DD', at: ISO } } }
+// State:        { rotation: { primary: ptr|null, all: ptr|null }, credits: { [userId]: n },
+//                 daily: { date, counts: { [userId]: n }, got: { [userId]: n New cases today } },
+//                 track: { [caseId]: { u: userId, c: 1|0 (skip credit given), n: 1|0 (New case),
+//                                      d: 'YYYY-MM-DD', at: ISO } } }
+//                 ptr = { id, index, at }. primary = last Primary assigned (phase 1); all = last anyone.
 
 export const NON_CAPACITY_STATUSES = new Set(['Solution Provided']);
-export const TIERS = ['primary', 'backup'];
 
 export const tierOf = (e) => (e?.role === 'backup' ? 'backup' : 'primary');
 
@@ -86,14 +87,31 @@ export function pickFromTier(ids, ptr, credits, isOk) {
   return null;
 }
 
+const okFn = (ctx) => {
+  const byId = rosterMap(ctx.roster);
+  return (id) => eligibility(byId.get(id), ctx.load, ctx.capDefault, ctx.shiftOpts).ok;
+};
+
+// Backups stay out until every Primary is covered today: got a New case, or is unavailable.
+export function backupGate(ctx, isOk = okFn(ctx)) {
+  const got = ctx.daily?.got || {};
+  const uncovered = tierIds(ctx.roster, 'primary').filter((id) => isOk(id) && !(got[id] > 0));
+  return { hasBackups: tierIds(ctx.roster, 'backup').length > 0, open: !uncovered.length, uncovered };
+}
+
+// Phase 1: round robin over Primaries. Phase 2 (every Primary covered): one round robin over
+// Primaries + Backups, continuing after whoever was assigned last. Pointers carry over across days.
 export function pickRotation(ctx) {
   const byId = rosterMap(ctx.roster);
-  const isOk = (id) => eligibility(byId.get(id), ctx.load, ctx.capDefault, ctx.shiftOpts).ok;
-  for (const tier of TIERS) {
-    const r = pickFromTier(tierIds(ctx.roster, tier), ctx.rotation?.[tier], ctx.credits || {}, isOk);
-    if (r) return { ...r, tier };
+  const isOk = okFn(ctx);
+  const rot = ctx.rotation || {};
+  const credits = ctx.credits || {};
+  if (!backupGate(ctx, isOk).open) {
+    const r = pickFromTier(tierIds(ctx.roster, 'primary'), rot.primary, credits, isOk);
+    if (r) return { ...r, tier: 'primary', phase: 'primary' };
   }
-  return null;
+  const r = pickFromTier(normalizeOrder(ctx.roster).map((e) => e.id), rot.all || rot.primary, credits, isOk);
+  return r ? { ...r, tier: tierOf(byId.get(r.id)), phase: 'all' } : null;
 }
 
 export const rosterMap = (roster) => new Map(roster.map((e) => [e.id, e]));
@@ -129,19 +147,32 @@ const dayLabel = (t, tz) => new Intl.DateTimeFormat('en-GB', { timeZone: tz || '
 // Returns { id, from, until, day, why, candidates: [{ id, day, why }] } (candidates in priority order).
 // Holds shorter than MIN_HOLD_MS (pass-through transfers) are not handling.
 export const MIN_HOLD_MS = 5 * 60 * 1000;
+// With w.shifts (shift table), each engineer is checked against their own previous shift
+// (shiftWindow); engineers without a known shift use the calendar-day window w.
 export function handoverOwner(rows, byId, w) {
+  const wins = new Map();
+  const win = (id) => {
+    if (!wins.has(id)) wins.set(id, (w.shifts && shiftWindow(byId.get(id), w.shifts, w.end, w.holidays)) || w);
+    return wins.get(id);
+  };
   const iv = ownerIntervals(rows)
     .map((x) => ({ ...x, id: matchRosterId(x.id, byId), f: ms(x.from), u: ms(x.until) ?? Infinity }))
     .filter((x) => x.id && x.u - x.f >= MIN_HOLD_MS);
-  const within = (a, b) => iv.filter((x) => x.f < b && x.u > a);
-  const ref = within(w.start, w.refEnd ?? w.end).sort((a, b) => b.f - a.f);
-  const gap = w.refEnd != null && w.todayStart > w.refEnd ? within(w.refEnd, w.todayStart).sort((a, b) => a.f - b.f) : [];
+  const ref = [];
+  const gap = [];
+  for (const x of iv) {
+    const v = win(x.id);
+    if (x.f < (v.refEnd ?? v.end) && x.u > v.start) ref.push({ ...x, v });
+    else if (v.refEnd != null && v.todayStart > v.refEnd && x.f < v.todayStart && x.u > v.refEnd) gap.push({ ...x, v });
+  }
+  ref.sort((a, b) => b.f - a.f);
+  gap.sort((a, b) => a.f - b.f);
   const seen = new Set();
   const candidates = [];
   for (const [x, why] of [...ref.map((x) => [x, 'last working day']), ...gap.map((x) => [x, 'first weekend handler'])]) {
     if (seen.has(x.id)) continue;
     seen.add(x.id);
-    candidates.push({ id: x.id, from: x.from, until: x.until, day: dayLabel(Math.max(x.f, why === 'last working day' ? w.start : w.refEnd), w.tz), why });
+    candidates.push({ id: x.id, from: x.from, until: x.until, day: dayLabel(Math.max(x.f, why === 'last working day' ? x.v.start : x.v.refEnd), x.v.tz), why });
   }
   return candidates.length ? { ...candidates[0], candidates } : null;
 }
@@ -156,16 +187,18 @@ function matchRosterId(value, byId) {
 // Returning = a roster engineer (this geo + this Product & Topic group) owned the case inside the
 // reference window. The GHO flag is not required: any queue-owned case qualifies.
 export function returningOwner(c, ctx) {
+  if (c._reopen) return null; // a reopened case is assigned like a New case
   const byId = rosterMap(ctx.roster || []);
   return ctx.window ? handoverOwner(ctx.history?.[c.Id], byId, ctx.window) : lastRosterOwner(ctx.history?.[c.Id], byId);
 }
 
 export const caseKind = (c, ctx) => (returningOwner(c, ctx) ? 'returning' : 'new');
 
+// Reopened first, then Returning, then New; oldest first inside each group.
 export function sortCases(cases, ctx = {}) {
-  const ret = new Map(cases.map((c) => [c.Id, caseKind(c, ctx) === 'returning']));
+  const ret = new Map(cases.map((c) => [c.Id, c._reopen ? 2 : caseKind(c, ctx) === 'returning' ? 1 : 0]));
   return [...cases].sort((a, b) => {
-    const g = Number(ret.get(b.Id)) - Number(ret.get(a.Id));
+    const g = ret.get(b.Id) - ret.get(a.Id);
     if (g) return g;
     return String(a.CreatedDate).localeCompare(String(b.CreatedDate));
   });
@@ -195,8 +228,9 @@ export function decide(c, ctx) {
   }
   if (!rotation) return { caseId: c.Id, userId: null, rule: 'none', kind: 'new', rotation: null, alt, reason: `${prefix}No eligible engineer` };
   const e = byId.get(rotation.id);
-  const how = rotation.tier === 'backup' ? 'Backup (all primaries unavailable)' : 'Next in rotation';
-  return { caseId: c.Id, userId: rotation.id, rule: rotation.tier === 'backup' ? 'backup' : 'rotation', kind: 'new', rotation, alt, reason: `${prefix}${how}: ${e.name}` };
+  const re = c._reopen ? 'Reopened · ' : '';
+  const how = rotation.tier === 'backup' ? 'Backup (every Primary had a New case today or is unavailable)' : 'Next in rotation';
+  return { caseId: c.Id, userId: rotation.id, rule: rotation.tier === 'backup' ? 'backup' : 'rotation', kind: 'new', rotation, alt, reason: `${re}${prefix}${how}: ${e.name}` };
 }
 
 export function ensureDaily(state, today) {
@@ -208,7 +242,7 @@ export function ensureDaily(state, today) {
 // Applies an assignment of decision's case to chosenId. Returns { state, rule } without mutating input.
 export function commit(state, decision, chosenId, today, roster = []) {
   const s = {
-    rotation: { primary: null, backup: null, ...structuredClone(state.rotation || {}) },
+    rotation: { primary: null, all: null, ...structuredClone(state.rotation || {}) },
     credits: structuredClone(state.credits || {}),
     daily: structuredClone(state.daily || { date: '', counts: {} }),
     track: structuredClone(state.track || {}),
@@ -220,10 +254,17 @@ export function commit(state, decision, chosenId, today, roster = []) {
     rule = 'gho';
   } else if (rot && chosenId === rot.id) {
     rule = rot.tier === 'backup' ? 'backup' : 'rotation';
-    s.rotation[rot.tier] = { id: chosenId, index: rot.index };
+    const at = new Date().toISOString();
+    const idx = (ids) => (roster.length ? ids.indexOf(chosenId) : rot.index);
+    if (rot.tier === 'primary') s.rotation.primary = { id: chosenId, index: idx(tierIds(roster, 'primary')), at };
+    s.rotation.all = { id: chosenId, index: idx(normalizeOrder(roster).map((e) => e.id)), at };
     for (const id of rot.consumed) {
       s.credits[id] = Math.max(0, (s.credits[id] || 0) - 1);
       if (!s.credits[id]) delete s.credits[id];
+      // The skip is paid by that engineer's oldest unused override, so undoing a different case
+      // later never removes a skip that is still owed.
+      const own = Object.values(s.track).filter((t) => t.u === id && t.c === 1).sort((a, b) => String(a.at).localeCompare(String(b.at)))[0];
+      if (own) { own.c = 0; own.used = 1; }
     }
     daily.counts[chosenId] = (daily.counts[chosenId] || 0) + 1;
   } else {
@@ -231,16 +272,19 @@ export function commit(state, decision, chosenId, today, roster = []) {
     if (roster.some((e) => e.id === chosenId)) s.credits[chosenId] = (s.credits[chosenId] || 0) + 1;
     daily.counts[chosenId] = (daily.counts[chosenId] || 0) + 1;
   }
+  // Any non-Returning assignment is a New case for the Backup gate.
+  const isNew = rule !== 'gho';
+  if (isNew) daily.got = { ...(daily.got || {}), [chosenId]: (daily.got?.[chosenId] || 0) + 1 };
   if (decision.caseId) {
     daily.cases = [...new Set([...(daily.cases || []), decision.caseId])];
-    s.track[decision.caseId] = { u: chosenId, c: rule === 'override' && roster.some((e) => e.id === chosenId) ? 1 : 0, d: today, at: new Date().toISOString() };
+    s.track[decision.caseId] = { u: chosenId, c: rule === 'override' && roster.some((e) => e.id === chosenId) ? 1 : 0, n: isNew ? 1 : 0, d: today, at: new Date().toISOString() };
   }
   return { state: s, rule };
 }
 
-// Assignments made outside Easy Assign today (OrgCS, Omni, another tool) to roster engineers.
-// A New one counts like an override: +1 today and one skip credit, so whoever was next stays next.
-// Returning ones give +0. Each case is absorbed once (daily.ext), so every manager's refresh is idempotent.
+// Assignments made outside Easy Assign in the last 12 h (OrgCS, Omni, another tool) to roster engineers.
+// A New (or Reopened) one counts like an override: +1 and one skip credit, so whoever was next stays
+// next. Returning ones give +0. Each case is absorbed once, so every manager's refresh is idempotent.
 export function absorbExternal(state, todayList, today) {
   const s = { ...state, credits: { ...(state.credits || {}) }, track: { ...(state.track || {}) } };
   const daily = s.daily?.date === today ? structuredClone(s.daily) : { date: today, counts: {} };
@@ -254,7 +298,8 @@ export function absorbExternal(state, todayList, today) {
     ext.add(x.caseId);
     s.credits[x.userId] = (s.credits[x.userId] || 0) + 1;
     daily.counts[x.userId] = (daily.counts[x.userId] || 0) + 1;
-    s.track[x.caseId] = { u: x.userId, c: 1, d: today, at: x.at || new Date().toISOString() };
+    daily.got = { ...(daily.got || {}), [x.userId]: (daily.got?.[x.userId] || 0) + 1 };
+    s.track[x.caseId] = { u: x.userId, c: 1, n: 1, e: 1, d: today, at: x.at || new Date().toISOString() };
     ids.push(x.caseId);
   }
   daily.ext = [...ext];
@@ -279,27 +324,29 @@ export function reconcileTracked(state, owners, today, now = Date.now()) {
     if (t.c && s.credits[t.u] > 0) { s.credits[t.u] -= 1; if (!s.credits[t.u]) delete s.credits[t.u]; }
     if (daily?.date === today) {
       if (t.d === today && daily.counts?.[t.u] > 0) { daily.counts[t.u] -= 1; if (!daily.counts[t.u]) delete daily.counts[t.u]; }
+      if (t.n && t.d === today && daily.got?.[t.u] > 0) { daily.got = { ...daily.got, [t.u]: daily.got[t.u] - 1 }; if (!daily.got[t.u]) delete daily.got[t.u]; }
       daily.ext = (daily.ext || []).filter((x) => x !== cid);
       daily.cases = (daily.cases || []).filter((x) => x !== cid);
     }
     delete s.track[cid];
     undone.push({ caseId: cid, userId: t.u, credit: !!t.c, owner: owners[cid] || '' });
   }
-  // Only the last 12 h count: per-engineer counts are the tracked cases they still hold, and a skip
-  // credit must be backed by a tracked override (older or untracked credits are dropped).
+  // Only the last 12 h count: per-engineer counts are the tracked cases they still hold, and each skip
+  // credit is one tracked, still-unused override (older or untracked credits are dropped).
   const counts = {};
   const backed = {};
+  const got = { ...(daily?.date === today ? daily.got || {} : {}) };
+  const gotTrack = {};
   for (const t of Object.values(s.track)) {
     counts[t.u] = (counts[t.u] || 0) + 1;
-    if (t.c) backed[t.u] = (backed[t.u] || 0) + 1;
+    if (t.c === 1) backed[t.u] = (backed[t.u] || 0) + 1;
+    if (t.d === today && (t.n ?? t.c)) gotTrack[t.u] = (gotTrack[t.u] || 0) + 1;
   }
-  for (const [u, n] of Object.entries(s.credits)) {
-    const keep = Math.min(n, backed[u] || 0);
-    if (keep > 0) s.credits[u] = keep; else delete s.credits[u];
-  }
+  for (const [u, n] of Object.entries(gotTrack)) got[u] = Math.max(got[u] || 0, n);
+  s.credits = backed;
   const keys = new Set(Object.keys(s.track));
   s.daily = {
-    ...(daily?.date === today ? daily : {}), date: today, counts,
+    ...(daily?.date === today ? daily : {}), date: today, counts, got,
     cases: (daily?.date === today ? daily.cases || [] : []).filter((x) => keys.has(x)),
     ext: (daily?.date === today ? daily.ext || [] : []).filter((x) => keys.has(x)),
   };

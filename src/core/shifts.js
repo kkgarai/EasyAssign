@@ -3,6 +3,8 @@
 // India-teams DST notice (2 Nov 2026 – 14 Mar 2027): PST 9:30 PM–6:30 AM IST = 8–5 Los Angeles,
 // EST 6:30 PM–3:30 AM IST = 8–5 New York, EMEA 1:30–10:30 PM IST = 8–5 London. DST is handled by the zone.
 
+import { ymdIn, addDays, startOfDay, previousWorkingDay } from './days.js';
+
 export const SHIFT_DEFAULTS = {
   PST: { label: 'AMER-PST', tz: 'America/Los_Angeles', start: '08:00', end: '17:00' },
   EST: { label: 'AMER-EST', tz: 'America/New_York', start: '08:00', end: '17:00' },
@@ -62,6 +64,26 @@ export function shiftBlock(e, opts) {
   const cut = Number(opts.cutoffMin ?? CUTOFF_DEFAULT);
   if (cut > 0 && st.minsLeft <= cut) return { code: 'ending', why: `shift ends in ${fmtMins(st.minsLeft)}`, st };
   return null;
+}
+
+// Engineer's previous shift (on the previous working day), in the shift's time zone. Same shape as
+// referenceWindow: start..refEnd = that shift; refEnd..todayStart = the weekend gap up to today's
+// shift start (empty Tue–Fri). null when the engineer has no known shift.
+export function shiftWindow(e, table, at = Date.now(), holidays = []) {
+  const s = table?.[e?.shift];
+  const a = toMin(s?.start);
+  const b = toMin(s?.end);
+  if (!s || a == null || b == null || a === b) return null;
+  const len = ((b - a + 1440) % 1440) * 60000;
+  const { min } = localClock(new Date(at), s.tz);
+  const today = ymdIn(s.tz, at);
+  const shiftDay = b < a && min < b ? addDays(today, -1) : today; // overnight shift still running
+  const refDay = previousWorkingDay(shiftDay, holidays);
+  const st = (d) => startOfDay(d, s.tz) + a * 60000;
+  const start = st(refDay);
+  const refEnd = start + len;
+  const weekend = addDays(shiftDay, -1) !== refDay;
+  return { start, refEnd, todayStart: weekend ? st(shiftDay) : refEnd, end: at, refDay, today: shiftDay, tz: s.tz };
 }
 
 export function fmtMins(m) {

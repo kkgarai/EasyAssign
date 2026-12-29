@@ -95,24 +95,27 @@ export async function findUsers({ emails = [], names = [] }) {
   return out;
 }
 
+const CASE_FIELDS = 'Id, CaseNumber, Subject, Account.Name, Status, CreatedDate, LastModifiedDate, GHO__c, GHO_Type__c, Preferred_Shift__c, Support_Region__c, ' +
+  'CaseRoutingTaxonomy__c, CaseRoutingTaxonomy_Name__c, Case_Support_level__c, Reopen_count__c, OwnerId, Owner.Name, Owner.Type';
+
 export function fetchQueueCases(taxonomyIds) {
   if (!taxonomyIds.length) return Promise.resolve([]);
   return inChunks(taxonomyIds, (ids) =>
-    'SELECT Id, CaseNumber, Subject, Account.Name, Status, CreatedDate, GHO__c, GHO_Type__c, Preferred_Shift__c, Support_Region__c, ' +
-    'CaseRoutingTaxonomy__c, CaseRoutingTaxonomy_Name__c, Case_Support_level__c, OwnerId, Owner.Name FROM Case ' +
+    `SELECT ${CASE_FIELDS} FROM Case ` +
     `WHERE IsClosed = false AND Severity_Level__c = ${soqlStr(SEV1)} AND Owner.Type = 'Queue' AND CaseRoutingTaxonomy__c IN (${ids}) ` +
     'ORDER BY CreatedDate LIMIT 1000',
   );
 }
 
-// Latest Case Routing Log per case. Agents often hand a case over with Transfer Reason = GHO
-// without ticking GHO__c, so the routing log is the reliable record of where it was sent.
+// Latest Case Routing Log per case that set a shift (any Transfer Reason). Agents often hand a case
+// over without ticking GHO__c, so the routing log is the reliable record of where it was sent. A later
+// entry that leaves the shift blank (e.g. a Topic Change) does not hide an earlier shift change.
 export async function fetchLatestRouting(caseIds) {
   const byCase = {};
   if (!caseIds.length) return byCase;
   const rows = await inChunks(caseIds, (ids) =>
     'SELECT Case__c, Transfer_Reason__c, Back_To_Queue__c, Preferred_Shift_Old_Value__c, Preferred_Shift_New_Value__c, CreatedDate, CreatedBy.Name ' +
-    `FROM Case_Routing_Log__c WHERE Case__c IN (${ids}) ORDER BY CreatedDate DESC`,
+    `FROM Case_Routing_Log__c WHERE Case__c IN (${ids}) AND Preferred_Shift_New_Value__c != null ORDER BY CreatedDate DESC`,
   );
   for (const r of rows) byCase[r.Case__c] ||= r;
   return byCase;
@@ -144,7 +147,7 @@ export async function fetchOwnerHistory(caseIds) {
 export async function fetchTodayOwnerChanges(taxonomyIds, sinceIso) {
   if (!taxonomyIds.length) return [];
   const cases = await inChunks(taxonomyIds, (ids) =>
-    'SELECT Id, CaseNumber, Subject, Account.Name, CaseRoutingTaxonomy_Name__c, Case_Support_level__c, GHO__c, Preferred_Shift__c, Support_Region__c, OwnerId, Owner.Type FROM Case ' +
+    'SELECT Id, CaseNumber, Subject, Account.Name, CreatedDate, CaseRoutingTaxonomy_Name__c, Case_Support_level__c, GHO__c, Preferred_Shift__c, Support_Region__c, Reopen_count__c, OwnerId, Owner.Type FROM Case ' +
     `WHERE Severity_Level__c = ${soqlStr(SEV1)} AND CaseRoutingTaxonomy__c IN (${ids}) AND LastModifiedDate >= ${sinceIso} LIMIT 2000`,
   );
   if (!cases.length) return [];
@@ -156,6 +159,39 @@ export async function fetchTodayOwnerChanges(taxonomyIds, sinceIso) {
   return rows
     .map((r) => ({ ...r, Case: byId.get(r.CaseId) }))
     .sort((a, b) => String(b.CreatedDate).localeCompare(String(a.CreatedDate)));
+}
+
+// Closed status values (CaseStatus.IsClosed), read once per session.
+let closedStatuses = null;
+async function fetchClosedStatuses() {
+  closedStatuses ||= new Set((await queryAll('SELECT ApiName FROM CaseStatus WHERE IsClosed = true LIMIT 200')).map((r) => r.ApiName));
+  return closedStatuses;
+}
+
+// Open Sev 1s in the Product & Topics reopened since sinceIso (any owner). Reopen_count__c > 0 narrows
+// the read; the reopen time is the latest CaseHistory Status change out of a closed status.
+// Returns cases with _reopenAt set.
+export async function fetchReopened(taxonomyIds, sinceIso) {
+  if (!taxonomyIds.length) return [];
+  const cases = await inChunks(taxonomyIds, (ids) =>
+    `SELECT ${CASE_FIELDS} FROM Case WHERE IsClosed = false AND Severity_Level__c = ${soqlStr(SEV1)} AND Reopen_count__c > 0 ` +
+    `AND CaseRoutingTaxonomy__c IN (${ids}) AND LastModifiedDate >= ${sinceIso} LIMIT 500`,
+  );
+  if (!cases.length) return [];
+  const at = await fetchReopenTimes(cases.map((c) => c.Id), sinceIso);
+  return cases.filter((c) => at[c.Id]).map((c) => ({ ...c, _reopenAt: at[c.Id] }));
+}
+
+// Latest reopen (Status change out of a closed status) since sinceIso: { [caseId]: ISO }.
+export async function fetchReopenTimes(caseIds, sinceIso) {
+  const at = {};
+  if (!caseIds.length) return at;
+  const closed = await fetchClosedStatuses();
+  const rows = await inChunks(caseIds, (ids) =>
+    `SELECT CaseId, OldValue, NewValue, CreatedDate FROM CaseHistory WHERE Field = 'Status' AND CreatedDate >= ${sinceIso} AND CaseId IN (${ids}) ORDER BY CreatedDate DESC`,
+  );
+  for (const r of rows) if (!at[r.CaseId] && closed.has(String(r.OldValue)) && !closed.has(String(r.NewValue))) at[r.CaseId] = r.CreatedDate;
+  return at;
 }
 
 export async function fetchLoad(userIds) {
@@ -173,10 +209,16 @@ async function readCase(caseId) {
 }
 
 // Re-checks the case and engineer, writes OwnerId, then re-reads to confirm.
-export async function assignCase({ caseId, userId, cap }) {
+// expectOwner: a reopened case owned by a person off the roster may be reassigned, but only while that
+// person still owns it (as shown at the last refresh).
+export async function assignCase({ caseId, userId, cap, expectOwner = null }) {
   const before = await readCase(caseId);
   if (before.IsClosed) throw new SfError('STALE', `Case ${before.CaseNumber} is closed.`);
-  if (before.Owner?.Type !== 'Queue') throw new SfError('STALE', `Case ${before.CaseNumber} was already taken by ${before.Owner?.Name || before.OwnerId}.`);
+  if (before.Owner?.Type !== 'Queue' && !(expectOwner && sameId(before.OwnerId, expectOwner))) {
+    throw new SfError('STALE', expectOwner
+      ? `Owner changed to ${before.Owner?.Name || before.OwnerId} since the last refresh.`
+      : `Case ${before.CaseNumber} was already taken by ${before.Owner?.Name || before.OwnerId}.`);
+  }
 
   const st = (await fetchUserStatus([userId]))[userId];
   if (st.inactive) throw new SfError('INELIGIBLE', 'Engineer is inactive.');

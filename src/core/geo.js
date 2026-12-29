@@ -1,31 +1,11 @@
+import { fmtMins } from './shifts.js';
 // Geo views. JP is intentionally out of scope.
-// A case's geo comes from Preferred_Shift__c when it is a GHO case (the shift it was sent to),
-// otherwise from Support_Region__c.
-
-export const GEOS = ['AMER', 'EMEA', 'APAC'];
 
 export const GEO_MAP = {
   AMER: ['AMER', 'AMER-PST', 'AMER-EST', 'LATAM', 'LACA'],
   EMEA: ['EMEA'],
   APAC: ['APAC', 'IST'],
 };
-
-const EXCLUDED_CASE_VALUES = new Set(['JP']);
-
-export function caseGeoSource(c) {
-  if (c.GHO__c && c.Preferred_Shift__c) return { field: 'Preferred_Shift__c', value: c.Preferred_Shift__c };
-  return { field: 'Support_Region__c', value: c.Support_Region__c || null };
-}
-
-export function caseGeo(c) {
-  const { value } = caseGeoSource(c);
-  if (!value) return 'UNMAPPED';
-  if (EXCLUDED_CASE_VALUES.has(value)) return 'EXCLUDED';
-  for (const [geo, values] of Object.entries(GEO_MAP)) {
-    if (values.includes(value)) return geo;
-  }
-  return 'UNMAPPED';
-}
 
 export function isJpUser(u) {
   return ['JP', 'Japan'].includes(u.Support_Region__c) || u.Engineer_Shift__c === 'JAPAN';
@@ -45,13 +25,8 @@ export function regionsOf(p) {
   return picked.length ? picked : [...(GEO_MAP[p?.geo] || GEO_MAP.AMER)];
 }
 
-// Region value used to route this case ('' when blank).
-export const caseRegion = (c) => caseGeoSource(c).value || '';
-
-export const regionIn = (regions, value) => !OUT_OF_SCOPE.has(value) && regions.includes(value || BLANK);
-
-// Geo whose working day drives "today" and the Returning window: the most common geo among the
-// picked values (ties: AMER, EMEA, APAC). Blank alone = AMER.
+// Most common geo among the picked values (ties: AMER, EMEA, APAC). Blank alone = AMER. Kept on the
+// profile as `geo` for the Log and as the time zone fallback when no roster shift is known.
 export function homeGeo(regions) {
   const n = {};
   for (const r of regions) if (GEO_OF[r]) n[GEO_OF[r]] = (n[GEO_OF[r]] || 0) + 1;
@@ -60,36 +35,52 @@ export function homeGeo(regions) {
 
 export const regionLabel = (regions) => (regions.length <= 2 ? regions.join(', ') : `${regions.slice(0, 2).join(', ')} +${regions.length - 2}`);
 
-// Board rule:
-//  - GHO case (GHO__c = true) with Preferred_Shift__c set: shown only if that shift is in the picked Geo.
-//  - Every other case (not GHO, or GHO with a blank Preferred Shift): shown to every geo, whatever
-//    its Support_Region__c, including blank. Newly created work is picked up by whoever is on shift.
-//  - JP is out of scope everywhere.
-// Routing Log reasons that send a case to a specific shift.
-export const GEO_ROUTE_REASONS = new Set(['GHO', 'GEO Locate', 'Timezone']);
+// Board rule, checked in this order:
+//  1. JP: never shown.
+//  2. Reopened less than 2 h ago: every GEO (shown in the Reopened section).
+//  3. A Case Routing Log entry set a shift (any Transfer Reason): that shift decides.
+//  4. Created less than 2 h ago: every GEO (a Sev 1 is picked up by whoever is on shift).
+//  5. Case.Preferred_Shift__c (whatever GHO__c says): that shift decides.
+//  6. No shift: every GEO.
+// c._route = latest Routing Log entry that has a new Preferred Shift (data.fetchLatestRouting).
+export const FRESH_MS = 2 * 60 * 60 * 1000;
+const since = (iso, now) => now - Date.parse(iso);
+const within = (iso, now) => { const d = since(iso, now); return d >= 0 && d < FRESH_MS; };
+export const isFresh = (c, now = Date.now()) => !!c.CreatedDate && within(c.CreatedDate, now);
+export const isReopenFresh = (c, now = Date.now()) => !!c._reopenAt && within(c._reopenAt, now);
+const left = (iso, now) => fmtMins(Math.max(1, Math.ceil((FRESH_MS - since(iso, now)) / 60000)));
 
-// Shift a case was handed to ('' = open to every GEO).
-//  1. Latest Case Routing Log (c._route) with reason GHO / GEO Locate / Timezone: its new Preferred Shift.
-//  2. Otherwise GHO__c = true: Case.Preferred_Shift__c.
-export function routedShift(c) {
-  const r = c._route;
-  if (r && GEO_ROUTE_REASONS.has(r.Transfer_Reason__c)) return r.Preferred_Shift_New_Value__c || c.Preferred_Shift__c || '';
-  return c.GHO__c ? c.Preferred_Shift__c || '' : '';
+// Shift the case was sent to, ignoring the 2 h rules: Routing Log shift, else Preferred Shift.
+export const routedShift = (c) => c._route?.Preferred_Shift_New_Value__c || c.Preferred_Shift__c || '';
+
+export function isJpCase(c) {
+  const s = routedShift(c);
+  return s ? OUT_OF_SCOPE.has(s) : OUT_OF_SCOPE.has(c.Support_Region__c || '');
 }
 
-export function caseInScope(c, regions) {
-  const shift = routedShift(c);
-  if (shift) return !OUT_OF_SCOPE.has(shift) && regions.includes(shift);
-  return !OUT_OF_SCOPE.has(c.Support_Region__c || '');
+// Shift that decides the Board now ('' = every GEO).
+export function intendedShift(c, now = Date.now()) {
+  if (isReopenFresh(c, now)) return '';
+  if (c._route?.Preferred_Shift_New_Value__c) return c._route.Preferred_Shift_New_Value__c;
+  if (isFresh(c, now)) return '';
+  return c.Preferred_Shift__c || '';
 }
 
-// GEO shown on every case: the shift it was handed to, else its Support Region, else "Blank".
+export function caseInScope(c, regions, now = Date.now()) {
+  if (isJpCase(c)) return false;
+  const s = intendedShift(c, now);
+  return !s || regions.includes(s);
+}
+
+// GEO shown on every case: the shift it was sent to, else its Support Region, else "Blank".
 export const caseGeoLabel = (c) => routedShift(c) || c.Support_Region__c || 'Blank';
 
 // Why a case is on the Board (shown as a hint).
-export function scopeWhy(c) {
-  const shift = routedShift(c);
-  if (!shift) return 'Open To All GEOs';
+export function scopeWhy(c, now = Date.now()) {
+  if (isReopenFresh(c, now)) return `Reopened · Open To All (${left(c._reopenAt, now)} left)`;
   const r = c._route;
-  return r && GEO_ROUTE_REASONS.has(r.Transfer_Reason__c) ? `${r.Transfer_Reason__c} To ${shift} (Routing Log)` : `GHO To ${shift}`;
+  if (r?.Preferred_Shift_New_Value__c) return `${r.Transfer_Reason__c || 'Routed'} → ${r.Preferred_Shift_New_Value__c} (Routing Log)`;
+  if (isFresh(c, now)) return `New Sev 1 · Open To All (${left(c.CreatedDate, now)} left)`;
+  if (c.Preferred_Shift__c) return `Preferred Shift: ${c.Preferred_Shift__c}`;
+  return 'No Shift · Open To All GEOs';
 }

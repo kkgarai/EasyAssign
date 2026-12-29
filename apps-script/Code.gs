@@ -356,7 +356,10 @@ function pulse(p, user) {
   var cur = find(profileRows().rows, p.profile);
   var online = rows.filter(function (r) { return r[0] === 'online' && r[1] === p.profile; })
     .map(function (r) { return { user: r[3], name: r[4] }; });
-  return { version: cur ? cur.version : 0, by: cur ? cur.by : '', at: cur ? iso(cur.at) : '', online: online };
+  // Cases someone else is assigning right now (shown on their row).
+  var claims = rows.filter(function (r) { return r[0] === 'claim' && r[1] === p.profile && r[3] !== user && String(r[2]).indexOf('case:') === 0; })
+    .map(function (r) { return { caseId: String(r[2]).slice(5), name: r[4] }; });
+  return { version: cur ? cur.version : 0, by: cur ? cur.by : '', at: cur ? iso(cur.at) : '', online: online, claims: claims };
 }
 
 // Claims a case and an engineer for this caller. Fails with CLAIMED if another user holds either.

@@ -10,7 +10,7 @@ const DEFAULT_PROFILE = () => ({
   taxonomyIds: [],
   geo: 'AMER',
   capDefault: 3,
-  state: { rotation: { primary: null, backup: null }, credits: {}, daily: { date: '', counts: {} } },
+  state: { rotation: { primary: null, all: null }, credits: {}, daily: { date: '', counts: {}, got: {} }, track: {} },
 });
 
 export const CACHE_TTL_MS = 7 * 24 * 3600 * 1000;
@@ -126,6 +126,15 @@ export async function appendLogs(entries) {
 }
 
 export const pendingLogCount = async () => (await get('pendingLog', [])).length;
+
+// Assignments written to OrgCS whose shared-sheet save failed: { [profile]: [{ caseId, userId, decision, at }] }.
+// Replayed into the profile state on the next refresh, then cleared.
+export async function getPendingCommits(name) { return (await get('pendingCommits', {}))[name] || []; }
+export async function setPendingCommits(name, list) {
+  const all = await get('pendingCommits', {});
+  if (list.length) all[name] = list; else delete all[name];
+  await set('pendingCommits', all);
+}
 
 export async function getLog() {
   return (await shared.call('getLog', { limit: 1000 })).entries;

@@ -1,8 +1,8 @@
 import { setInstance, userInfo, recordUrl } from '../core/sf.js';
 import * as data from '../core/data.js';
 import * as store from '../core/store.js';
-import { regionsOf, homeGeo, regionLabel, BLANK, GEO_MAP, OUT_OF_SCOPE, caseInScope, scopeWhy, caseGeoLabel, routedShift } from '../core/geo.js';
-import { simulate, decide, commit, normalizeOrder, eligibility, capOf, tierOf, ensureDaily, sortCases, caseKind as kindOf, rosterMap, handoverOwner, absorbExternal, reconcileTracked, TRACK_MS } from '../core/engine.js';
+import { regionsOf, homeGeo, regionLabel, BLANK, GEO_MAP, OUT_OF_SCOPE, caseInScope, scopeWhy, caseGeoLabel, isJpCase, isReopenFresh, FRESH_MS } from '../core/geo.js';
+import { simulate, decide, commit, normalizeOrder, eligibility, capOf, tierOf, ensureDaily, sortCases, caseKind as kindOf, rosterMap, handoverOwner, absorbExternal, reconcileTracked, TRACK_MS, backupGate } from '../core/engine.js';
 import { referenceWindow } from '../core/days.js';
 import { shiftTable, shiftState, shiftBlock, fmtMins, CUTOFF_DEFAULT, SHIFT_DEFAULTS } from '../core/shifts.js';
 import { rosterRowsFromCsv, googleSheetCsvUrl, toCsv } from '../core/csv.js';
@@ -99,6 +99,12 @@ const fmtLogTime = (iso) => {
   return new Intl.DateTimeFormat([], { timeZone: logTz(), year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(d);
 };
 
+// Short time in the Log time zone picker (same zone everywhere on the page).
+const fmtShort = (iso) => {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return String(iso || '');
+  return new Intl.DateTimeFormat([], { timeZone: logTz(), weekday: 'short', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }).format(d);
+};
 const fmtUtc = (iso) => {
   const d = iso ? new Date(iso) : null;
   return d && !Number.isNaN(d.getTime()) ? d.toISOString().replace('T', ' ').replace(/\.\d{3}Z$/, ' UTC') : String(iso || '');
@@ -149,7 +155,7 @@ async function mutateShared(fn) {
 // Setup edits go to a local draft (chrome.storage.local, one per profile). The Board and Assign keep
 // using the saved web copy (app.profile) until Save To Web, so half-done edits never route cases.
 // S() is the copy Setup reads and edits: the draft if one exists, else a fresh clone of the web copy.
-const SETUP_KEYS = ['geo', 'regions', 'capDefault', 'managerIds', 'taxonomyIds', 'plans', 'roster', 'excluded', 'shifts', 'cutoffMin'];
+const SETUP_KEYS = ['geo', 'regions', 'capDefault', 'managerIds', 'taxonomyIds', 'plans', 'roster', 'excluded', 'shifts', 'cutoffMin', 'holidays'];
 
 function S() {
   app.draft ||= { base: app.profile?._meta?.version || 0, profile: structuredClone(app.profile), changes: [], dirty: false };
@@ -217,7 +223,7 @@ async function saveToWeb() {
     if (attempt === 0 && v !== d.base && !confirm(`${latest._meta.by || 'Someone'} saved this profile at ${fmtTime(latest._meta.at)} after you started editing.\n\nSave To Web replaces Scope, Managers and Roster with your version. Rotation, skip credits and today's counts from the web are kept.\n\nContinue?`)) return;
     const next = { ...latest, state: latest.state };
     for (const k of SETUP_KEYS) next[k] = structuredClone(d.profile[k]);
-    if (d.resetRotation) next.state = { ...latest.state, rotation: { primary: null, backup: null }, credits: {} };
+    if (d.resetRotation) next.state = { ...latest.state, rotation: { primary: null, all: null }, credits: {}, track: {} };
     next.roster = normalizeOrder(next.roster || []);
     try {
       meta = await store.saveProfile(app.profileName, next);
@@ -263,9 +269,10 @@ function paintStorage() {
   const dirty = diff.length > 0;
   $('saveWeb').hidden = !dirty;
   $('discardDraft').hidden = !dirty;
+  if ($('setupCheck') && !$('tab-setup').hidden) paintSetupCheck();
   if ($('draftNote')) $('draftNote').hidden = !dirty;
   if (dirty) {
-    const LABELS = { geo: 'GEO', regions: 'GEO', capDefault: 'Max Capacity', managerIds: 'Managers', taxonomyIds: 'Product & Topic', plans: 'Success Plans', roster: 'Roster', excluded: 'Roster', shifts: 'Shift Hours', cutoffMin: 'Shift Cut-Off', rotation: 'Rotation Reset' };
+    const LABELS = { geo: 'GEO', regions: 'GEO', capDefault: 'Max Capacity', managerIds: 'Managers', taxonomyIds: 'Product & Topic', plans: 'Success Plans', roster: 'Roster', excluded: 'Roster', shifts: 'Shift Hours', cutoffMin: 'Shift Cut-Off', holidays: 'Holidays', rotation: 'Rotation Reset' };
     const parts = [...new Set(diff.map((k) => LABELS[k] || k))];
     b.className = 'tag cap';
     b.textContent = `${id ? `${id} · ` : ''}Unsaved (${parts.length})`;
@@ -350,7 +357,7 @@ function renderGeoFilter() {
     || '<p class="muted small">Loading shifts from OrgCS…</p>';
   const list = [...sel];
   $('geoSummary').textContent = regionLabel(list);
-  $('geoSummary').title = `GHO cases handed to: ${list.join(', ')} (Preferred_Shift__c).\nNon-GHO cases show for every GEO, including blank region.\nDay and Returning window follow ${homeGeo(list)} time.`;
+  $('geoSummary').title = `Cases sent to: ${list.join(', ')} (Routing Log shift, else Preferred Shift).\nNo shift, created in the last 2 h, or reopened in the last 2 h: every GEO.\nReturning follows each engineer's own shift.`;
 }
 
 async function loadTaxonomy(force = false) {
@@ -426,7 +433,11 @@ function statusTags(e, load) {
   }
   if (e.id === app.nextUp) tags.push('<span class="tag next">Next Up</span>');
   const cr = app.profile.state.credits?.[e.id];
-  if (cr) tags.push(`<span class="tag credit" title="Received an out-of-turn case; will be skipped once">Skip ×${cr}</span>`);
+  if (cr) {
+    const mine = Object.values(app.profile.state.track || {}).filter((t) => t.u === e.id && t.c === 1).map((t) => Date.parse(t.at) + TRACK_MS).sort((a, b) => a - b);
+    const exp = mine[0] ? ` · expires ${fmtShort(new Date(mine[0]).toISOString())}` : '';
+    tags.push(`<span class="tag credit" title="Received ${cr} out-of-turn case(s) in the last 12 h; skipped once per case in rotation${exp}">Skip ×${cr}</span>`);
+  }
   return tags.join('') || '<span class="tag next">Eligible</span>';
 }
 
@@ -458,7 +469,21 @@ function renderRoster(flashId = null) {
   $('excludedList').innerHTML = ex.map((x) => `<li>${esc(x.name)} — ${esc(x.why)}</li>`).join('');
 }
 
+// Ready check at the top of Setup.
+function paintSetupCheck() {
+  const p = S();
+  const ok = (b, label) => `<span class="${b ? 'ok' : 'no'}">${b ? '✓' : '✗'} ${esc(label)}</span>`;
+  const dirty = app.draft?.dirty && draftDiff().length;
+  $('setupCheck').innerHTML = [
+    ok(regionsOf(p).length, `GEO: ${regionLabel(regionsOf(p))}`),
+    ok(p.taxonomyIds?.length, `Product & Topic (${p.taxonomyIds?.length || 0})`),
+    ok(p.roster?.filter((e) => !e.removed).length, `Roster (${p.roster?.filter((e) => !e.removed).length || 0} active)`),
+    ok(!dirty, dirty ? 'Unsaved: click Save To Web' : 'Saved To Web'),
+  ].join('');
+}
+
 async function renderSetup() {
+  paintSetupCheck();
   renderGeoFilter();
   guard(async () => { if (!app.regions.length) { await loadRegions(); renderGeoFilter(); } }, 'GEO');
   $('capDefault').value = S().capDefault;
@@ -763,6 +788,7 @@ function renderShiftRows() {
   const t = shiftTable(S().shifts);
   const now = new Date();
   $('cutoffMin').value = S().cutoffMin ?? CUTOFF_DEFAULT;
+  $('holidayList').value = (S().holidays || []).join(', ');
   $('shiftRows').innerHTML = Object.entries(t).map(([k, v]) => {
     const n = S().roster.filter((e) => e.shift === k).length;
     const local = new Intl.DateTimeFormat('en-GB', { timeZone: v.tz, hour: '2-digit', minute: '2-digit', weekday: 'short' }).format(now);
@@ -795,6 +821,14 @@ function bindShiftDialog() {
     await logDraft('shifts', null, `cut-off ${v} min`);
     renderRoster();
   }, 'Shift Hours');
+  $('holidayList').onchange = () => guard(async () => {
+    const raw = $('holidayList').value.split(/[\s,;]+/).filter(Boolean);
+    const bad = raw.filter((x) => !/^\d{4}-\d{2}-\d{2}$/.test(x) || Number.isNaN(Date.parse(x)));
+    if (bad.length) { $('holidayList').value = (S().holidays || []).join(', '); throw new Error(`Use YYYY-MM-DD: ${bad.join(', ')}`); }
+    S().holidays = [...new Set(raw)].sort();
+    $('holidayList').value = S().holidays.join(', ');
+    await logDraft('shifts', null, `holidays: ${S().holidays.join(', ') || 'none'}`);
+  }, 'Holidays');
   $('shiftRows').onchange = (ev) => guard(async () => {
     const k = ev.target.closest('tr')?.dataset.k;
     const f = ev.target.dataset.f;
@@ -901,9 +935,10 @@ function bindSetup() {
     toast(`Status re-checked.${n ? ` Removed ${n} manager(s)/swarm lead(s).` : ''}`, 'ok');
   }, 'Re-check');
   $('resetRotation').onclick = async () => {
-    if (!confirm('Reset round-robin position and skip credits? Next new case goes to the first eligible primary.')) return;
-    S().state.rotation = { primary: null, backup: null };
+    if (!confirm('Reset round-robin position and skip credits? Next new case goes to the first eligible Primary.')) return;
+    S().state.rotation = { primary: null, all: null };
     S().state.credits = {};
+    S().state.track = {};
     app.draft.resetRotation = true;
     await saveDraft();
     await logDraft('reset-rotation', null);
@@ -1036,33 +1071,37 @@ async function refreshBoard({ quiet = false } = {}) {
   try {
     await reloadProfile();
     const p = app.profile;
-    const cases = await data.fetchQueueCases(p.taxonomyIds);
-    const routes = await data.fetchLatestRouting(cases.map((c) => c.Id));
-    for (const c of cases) c._route = routes[c.Id] || null;
-    // Product & Topic (query) and Success Plan always apply. GEO splits them into "mine" (Selected GEO)
-    // and "rest" (handed to a GEO not picked). JP stays out of both.
-    const mine = [];
-    const rest = [];
-    const allPlans = [...new Set(cases.map((c) => c.Case_Support_level__c).filter(Boolean))];
-    const regions = regionsOf(p);
-    for (const c of cases) {
-      if (!planIn(p.plans, c.Case_Support_level__c)) continue;
-      if (caseInScope(c, regions)) mine.push(c);
-      else if (!OUT_OF_SCOPE.has(routedShift(c)) && !OUT_OF_SCOPE.has(c.Support_Region__c || '')) { c._other = true; rest.push(c); }
-    }
     await applyLiveStatus(p.roster);
     if (await dropManagersWeb()) toast('Managers / swarm leads removed from the roster automatically.', 'ok');
-    const ids = p.roster.map((e) => e.id);
-    const [load, history] = await Promise.all([
-      data.fetchLoad(ids),
-      data.fetchOwnerHistory([...mine, ...rest].map((c) => c.Id)),
+    const [queued, reopened] = await Promise.all([
+      data.fetchQueueCases(p.taxonomyIds),
+      data.fetchReopened(p.taxonomyIds, new Date(Date.now() - FRESH_MS).toISOString()),
     ]);
-    const window = referenceWindow(profileTz(p));
+    // Reopened in the last 2 h: queued, or held by someone who is not an active roster engineer.
+    const active = new Set(p.roster.filter((e) => !e.removed && !e.inactive && !e.frozen).map((e) => e.id.slice(0, 15)));
+    const reAt = new Map(reopened.map((c) => [c.Id, c._reopenAt]));
+    const byCase = new Map(queued.map((c) => [c.Id, c]));
+    for (const c of reopened) if (!byCase.has(c.Id) && !active.has(String(c.OwnerId).slice(0, 15))) byCase.set(c.Id, c);
+    const cases = [...byCase.values()];
+    for (const c of cases) if (reAt.has(c.Id)) c._reopenAt = reAt.get(c.Id);
+    const routes = await data.fetchLatestRouting(cases.map((c) => c.Id));
+    for (const c of cases) c._route = routes[c.Id] || null;
+    // Product & Topic (query) and Success Plan always apply; JP never. The GEO split happens at render
+    // time (sections), so the 2 h rules switch at the right moment between refreshes.
+    const allPlans = [...new Set(cases.map((c) => c.Case_Support_level__c).filter(Boolean))];
+    const all = cases.filter((c) => planIn(p.plans, c.Case_Support_level__c) && !isJpCase(c));
+    const ids = p.roster.map((e) => e.id);
+    const [load, history] = await Promise.all([data.fetchLoad(ids), ownerHistory(all)]);
+    const window = boardWindow(p);
+    // If a pending assignment cannot be saved yet, skip the outside-assignment scan this time so the
+    // case is not counted as an override.
+    const replayed = await replayPending().then(() => true, () => false);
     const todayList = await fetchTodayAssignments(p, window).catch((err) => ({ error: err.message }));
-    if (Array.isArray(todayList)) await syncExternal(todayList);
-    app.board = { cases: mine, rest, load, history, window, today: todayList, allPlans, at: new Date(), done: new Map() };
+    if (replayed && Array.isArray(todayList)) await syncExternal(todayList);
+    app.board = { all, load, history, window, today: todayList, allPlans, at: new Date(), done: new Map() };
     renderBoard();
-    notifyNewCases(mine);
+    const sec = sections(app.board);
+    notifyNewCases([...sec.reopen, ...sec.mine]);
   } finally {
     app.busy = false;
     $('refreshBoard').disabled = false;
@@ -1070,10 +1109,54 @@ async function refreshBoard({ quiet = false } = {}) {
   }
 }
 
-// Cases assigned to roster engineers outside Easy Assign today move the rotation like an override.
-// The first run after an upgrade only records today's cases (no credits) so nothing is counted twice.
-// Also undoes counts and skip credits for tracked cases that left the engineer since (moved back
-// to the queue or to someone else), so only cases the engineer still owns count.
+// Returning window: each engineer's own previous shift (holidays skipped); the calendar day in the
+// roster's main shift zone for engineers without a shift.
+function boardWindow(p) {
+  return { ...referenceWindow(profileTz(p), Date.now(), p.holidays || []), shifts: shiftTable(p.shifts), holidays: p.holidays || [] };
+}
+
+// Owner history, re-read only for cases whose LastModifiedDate changed (an owner change bumps it).
+const histCache = new Map();
+async function ownerHistory(cases) {
+  const need = cases.filter((c) => histCache.get(c.Id)?.lm !== c.LastModifiedDate);
+  const rows = await data.fetchOwnerHistory(need.map((c) => c.Id));
+  for (const c of need) histCache.set(c.Id, { lm: c.LastModifiedDate, rows: rows[c.Id] || [] });
+  return Object.fromEntries(cases.map((c) => [c.Id, histCache.get(c.Id)?.rows || []]));
+}
+
+// Board sections at `now`: Reopened (last 2 h), Selected GEO (mine), other GEOs (rest).
+function sections(b, now = Date.now()) {
+  const regions = regionsOf(app.profile);
+  const out = { reopen: [], mine: [], rest: [] };
+  for (const c of b?.all || []) {
+    c._reopen = isReopenFresh(c, now);
+    c._other = false;
+    if (c._reopen) { out.reopen.push(c); continue; }
+    if (c.Owner?.Type && c.Owner.Type !== 'Queue') continue; // reopened, held off-roster, older than 2 h
+    if (caseInScope(c, regions, now)) out.mine.push(c);
+    else { c._other = true; out.rest.push(c); }
+  }
+  return out;
+}
+const sectionKey = (s) => ['reopen', 'mine', 'rest'].map((k) => s[k].map((c) => c.Id).join(',')).join('|');
+
+// An assignment written to OrgCS whose shared save failed is replayed here, before the 12 h scan
+// would otherwise count it as an outside (override) assignment.
+async function replayPending() {
+  const list = await store.getPendingCommits(app.profileName);
+  if (!list.length) return;
+  await mutateShared((prof) => {
+    for (const x of list) {
+      if (prof.state.track?.[x.caseId]) continue;
+      prof.state = commit(prof.state, x.decision, x.userId, x.today, prof.roster).state;
+    }
+  });
+  await store.setPendingCommits(app.profileName, []);
+}
+
+// Cases assigned to roster engineers outside Easy Assign in the last 12 h count like an override
+// (+1, skip credit). Also undoes the count and skip credit of tracked cases that left the engineer since
+// (moved back to the queue or to someone else), so only cases the engineer still holds count.
 async function syncExternal(todayList) {
   const st = app.profile.state;
   const legacy = !st.track && (st.daily?.ext?.length || st.daily?.cases?.length) ? await legacyTrack(st) : null;
@@ -1182,27 +1265,46 @@ function caseKind(c) {
 }
 
 const kindTag = (c, kind = caseKind(c)) => (kind === 'returning'
-  ? `<span class="tag returning" title="Handled by a roster engineer since ${esc(app.board?.window?.refDay || '')}${c.GHO__c ? ' · GHO' : ''}">Returning</span>`
-  : `<span class="tag new"${c.GHO__c ? ' title="GHO flag set, but no roster engineer handled it in the reference window"' : ''}>New</span>`);
+  ? `<span class="tag returning" title="A roster engineer held it during their previous shift${c.GHO__c ? ' · GHO' : ''}">Returning</span>`
+  : `<span class="tag new" title="No roster engineer held it during their previous shift. Counts in rotation.">New</span>`);
+const reopenTag = (c) => (c.Reopen_count__c > 0
+  ? `<span class="tag reopen" title="${esc(c._reopenAt ? `Reopened ${fmtTime(c._reopenAt)}` : 'Reopened earlier')}">Reopened${c.Reopen_count__c > 1 ? ` ×${c.Reopen_count__c}` : ''}</span>` : '');
+const ownerTag = (c) => (c.Owner?.Type && c.Owner.Type !== 'Queue'
+  ? `<span class="tag owner" title="Held by someone who is not an active roster engineer">Owner: ${esc(c.Owner?.Name || c.OwnerId)}</span>` : '');
+const claimTag = (c) => { const n = app.claims?.get(c.Id); return n ? `<span class="tag claim" title="Someone else has this case open in Assign">${esc(n)} Is Assigning…</span>` : ''; };
 
-// Today's assignments: the latest owner change today per case, kept only when the case is still
+// Assignments in the last 12 h: the latest owner change per case, kept only when the case is still
 // owned by that roster engineer. A case moved back to the queue is unassigned, so it counts for nobody.
-// Returning if the engineer was its handover owner (previous working day / weekend), else New.
+// Scope uses the Board rule at the time of the assignment (Routing Log shift, 2 h new / reopened).
+// Returning if the engineer was its handover owner (previous shift / weekend), else New. Reopened = New.
 async function fetchTodayAssignments(p, window) {
-  const since = new Date(Date.now() - TRACK_MS).toISOString();
-  const rows = await data.fetchTodayOwnerChanges(p.taxonomyIds, since);
+  const sinceMs = Date.now() - TRACK_MS;
+  const rows = await data.fetchTodayOwnerChanges(p.taxonomyIds, new Date(sinceMs).toISOString());
   const byId = rosterMap(p.roster);
   const match = (v) => [...byId.keys()].find((id) => id.slice(0, 15) === String(v).slice(0, 15));
   const nameRows = new Map(rows.filter((r) => !/^(005|00G)/.test(String(r.NewValue))).map((r) => [`${r.CaseId}|${r.CreatedDate}`, r]));
   const latest = new Map();
   for (const r of rows) if (/^(005|00G)/.test(String(r.NewValue)) && !latest.has(r.CaseId)) latest.set(r.CaseId, r); // rows are newest first
-  const hits = [...latest.values()].filter((r) => String(r.NewValue).startsWith('005') && match(r.NewValue)
-    && planIn(p.plans, r.Case?.Case_Support_level__c) && caseInScope(r.Case || {}, regionsOf(p))
+  const cand = [...latest.values()].filter((r) => String(r.NewValue).startsWith('005') && match(r.NewValue)
+    && planIn(p.plans, r.Case?.Case_Support_level__c)
     && String(r.Case?.OwnerId || '').slice(0, 15) === String(r.NewValue).slice(0, 15));
+  const ids = cand.map((r) => r.CaseId);
+  const [routes, reAt] = await Promise.all([
+    data.fetchLatestRouting(ids),
+    data.fetchReopenTimes(cand.filter((r) => r.Case?.Reopen_count__c > 0).map((r) => r.CaseId), new Date(sinceMs - FRESH_MS).toISOString()),
+  ]);
+  const regions = regionsOf(p);
+  const hits = cand.filter((r) => {
+    const c = r.Case || {};
+    c._route = routes[r.CaseId] || null;
+    if (reAt[r.CaseId] && Date.parse(reAt[r.CaseId]) <= Date.parse(r.CreatedDate)) c._reopenAt = reAt[r.CaseId];
+    return !isJpCase(c) && caseInScope(c, regions, Date.parse(r.CreatedDate));
+  });
   const hist = await data.fetchOwnerHistory(hits.map((r) => r.CaseId));
   return hits.map((r) => {
     const uid = match(r.NewValue);
-    const ho = handoverOwner(hist[r.CaseId], byId, window);
+    const reopen = isReopenFresh(r.Case, Date.parse(r.CreatedDate));
+    const ho = reopen ? null : handoverOwner(hist[r.CaseId], byId, { ...window, end: Date.parse(r.CreatedDate) });
     const mine = ho?.candidates.find((x) => x.id === uid);
     const viaTool = (p.state.daily?.date === today() ? p.state.daily.cases || [] : []).includes(r.CaseId) || p.state.track?.[r.CaseId]?.c === 0;
     const how = viaTool ? 'Easy Assign' : 'OrgCS';
@@ -1212,7 +1314,8 @@ async function fetchTodayAssignments(p, window) {
       from: nameRows.get(`${r.CaseId}|${r.CreatedDate}`)?.OldValue || '', by: r.CreatedBy?.Name || '', at: r.CreatedDate,
       kind: mine ? 'returning' : 'new',
       reason: mine ? `Returning: handled ${mine.why === 'first weekend handler' ? 'first over the weekend' : 'on the last working day'} (${mine.day}) · via ${how}`
-        : `New: counts in rotation · via ${how}`,
+        : `${reopen ? 'Reopened' : 'New'}: counts in rotation · via ${how}`,
+      reopen,
     };
   });
 }
@@ -1226,20 +1329,20 @@ function renderToday() {
   $('todayMeta').textContent = `${t.length} total · ${n} new · ${t.length - n} returning`;
   const list = app.filter === 'all' ? t : t.filter((x) => x.kind === app.filter);
   box.innerHTML = list.map((x) => `<tr>
-    <td><a class="case-num" href="${esc(recordUrl(x.caseId))}" target="_blank">${esc(x.caseNumber)}</a><div class="flags">${kindTag({}, x.kind)}</div></td>
+    <td><a class="case-num" href="${esc(recordUrl(x.caseId))}" target="_blank">${esc(x.caseNumber)}</a><div class="flags">${kindTag({}, x.kind)}${x.reopen ? '<span class="tag reopen">Reopened</span>' : ''}</div></td>
     <td><div class="subject" title="${esc(x.subject || '')}">${esc(x.subject || '')}</div></td>
     <td>${esc(x.account || '')}${planTag(x.plan)}</td>
     <td>${esc(x.pt || '')}</td>
     <td><strong>${esc(x.user)}</strong><div class="muted small">from ${esc(x.from || '—')}</div>${x.reason ? `<div class="reason">${esc(x.reason)}</div>` : ''}</td>
-    <td class="small">${esc(new Date(x.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}<div class="muted">by ${esc(x.by)}</div></td>
-  </tr>`).join('') || '<tr><td colspan="6" class="muted">No assignments to roster engineers yet today.</td></tr>';
+    <td class="small" title="${esc(fmtUtc(x.at))}">${esc(fmtShort(x.at))}<div class="muted">by ${esc(x.by)}</div></td>
+  </tr>`).join('') || '<tr><td colspan="6" class="muted">No assignments to roster engineers in the last 12 hours.</td></tr>';
 }
 
 const sim = (c) => app.forecast?.get(c.Id);
 
 // ---------- Success Plan scope (Case_Support_level__c, label "Success Plan") ----------
 // Part of the profile scope (Setup, shared on Save To Web). Empty = every plan. Cases outside the
-// chosen plans are left out of the Board, the rotation and Today's Assignments.
+// chosen plans are left out of the Board, the rotation and Assignments (Last 12 h).
 const NO_PLAN = '(No Plan)';
 // Values seen on open Sev 1s in OrgCS (Dec 2026); others found on cases are added at run time.
 const PLAN_VALUES = ['Signature Success', 'Partner Premier', 'Standard', 'Premier', 'Premier+', 'Signature', 'Business Plus',
@@ -1251,11 +1354,11 @@ function otherWhy(c) {
   const r = c._route;
   const when = r?.CreatedDate ? new Date(r.CreatedDate).toLocaleDateString([], { day: 'numeric', month: 'short' }) : '';
   const by = r?.CreatedBy?.Name ? ` by ${r.CreatedBy.Name}${when ? `, ${when}` : ''}` : '';
-  return `${scopeWhy(c)}${by}. Outside your selected GEO (${regionLabel(regionsOf(app.profile))}), so no rotation turn. Assign To… counts as a manual pick (+1, skipped once).`;
+  return `${scopeWhy(c)}${r?.Preferred_Shift_New_Value__c ? by : ''}. Outside your selected GEO (${regionLabel(regionsOf(app.profile))}), so no rotation turn. Assign To… counts as a manual pick (+1, skipped once).`;
 }
 const geoTag = (c) => {
   const g = caseGeoLabel(c);
-  const src = routedShift(c) ? scopeWhy(c) : c.Support_Region__c ? 'Support Region · Open To All GEOs' : 'No GEO on the case · Open To All GEOs';
+  const src = `${scopeWhy(c)}${c.Support_Region__c ? ` · Support Region: ${c.Support_Region__c}` : ''}`;
   return `<span class="tag geo${g === 'Blank' ? ' blank' : ''}${c._other ? ' other' : ''}" title="${esc(src)}">GEO: ${esc(g)}</span>`;
 };
 const planTag = (v) => (v ? `<div><span class="tag plan" title="Success Plan">${esc(v)}</span></div>` : '');
@@ -1296,36 +1399,43 @@ function renderBoard() {
     const msg = !ready ? 'Pick Product & Topics and build a roster in Setup to load cases.' : app.busy ? 'Loading unassigned Sev 1s…' : 'Could not load. Click Refresh to try again.';
     $('caseRows').innerHTML = `<tr><td colspan="6" class="muted">${msg}</td></tr>`;
     $('loadRows').innerHTML = '';
+    $('nextBanner').hidden = true;
+    $('rotNote').innerHTML = '';
     renderToday();
     return;
   }
   const b = app.board;
-  const pending = b.cases.filter((c) => !b.done.has(c.Id));
-  const restPending = (b.rest || []).filter((c) => !b.done.has(c.Id));
-  // Forecast runs over Selected GEO cases only (Rest All cases never take a rotation turn).
+  const sec = sections(b);
+  app.secKey = sectionKey(sec);
+  const notDone = (list) => list.filter((c) => !b.done.has(c.Id));
+  // Forecast runs over Reopened + Selected GEO cases (other GEOs never take a rotation turn).
+  const pending = [...notDone(sec.reopen), ...notDone(sec.mine)];
   const sim = new Map(simulate(pending, ctx(), today()).map((x) => [x.case.Id, x.decision]));
   app.forecast = sim;
-  const gv = app.geoView || 'mine';
-  $('gv-mine').textContent = pending.length;
-  $('gv-all').textContent = pending.length + restPending.length;
+  const gv = ['mine', 'all', 'reopen'].includes(app.geoView) ? app.geoView : 'mine';
+  $('gv-mine').textContent = notDone(sec.mine).length;
+  $('gv-all').textContent = notDone(sec.mine).length + notDone(sec.rest).length;
+  $('gv-reopen').textContent = notDone(sec.reopen).length;
+  $('geoView').querySelector('[data-v="reopen"]').classList.toggle('alert', notDone(sec.reopen).length > 0);
   document.querySelectorAll('#geoView button').forEach((btn) => btn.classList.toggle('on', btn.dataset.v === gv));
-  const pool = gv === 'mine' ? b.cases : [...b.cases, ...(b.rest || [])];
-  const poolPending = pool.filter((c) => !b.done.has(c.Id));
-  const all = [...sortCases(poolPending.filter((c) => !c._other), ctx()), ...poolPending.filter((c) => c._other).sort((x, y) => String(x.CreatedDate).localeCompare(String(y.CreatedDate))), ...pool.filter((c) => b.done.has(c.Id))];
+  const pool = gv === 'reopen' ? sec.reopen : gv === 'mine' ? sec.mine : [...sec.mine, ...sec.rest];
+  const poolPending = notDone(pool);
+  const byAge = (x, y) => String(x.CreatedDate).localeCompare(String(y.CreatedDate));
+  const all = [...sortCases(poolPending.filter((c) => !c._other), ctx()), ...poolPending.filter((c) => c._other).sort(byAge), ...pool.filter((c) => b.done.has(c.Id))];
   const ordered = app.filter === 'all' ? all : all.filter((c) => caseKind(c) === app.filter);
-  const shown = poolPending;
-  $('cnt-all').textContent = shown.length;
-  $('cnt-new').textContent = shown.filter((c) => caseKind(c) === 'new').length;
-  $('cnt-returning').textContent = shown.filter((c) => caseKind(c) === 'returning').length;
+  $('cnt-all').textContent = poolPending.length;
+  $('cnt-new').textContent = poolPending.filter((c) => caseKind(c) === 'new').length;
+  $('cnt-returning').textContent = poolPending.filter((c) => caseKind(c) === 'returning').length;
   $('boardMeta').textContent = b.stale ? 'updating to the saved Setup…' : `refreshed ${b.at.toLocaleTimeString()}`;
-  $('unassignedMeta').textContent = `${shown.length} pending`;
+  $('unassignedMeta').textContent = `${poolPending.length} pending`;
+  paintNextBanner();
 
   const tpl = $('assignCell');
   const tbody = $('caseRows');
   tbody.innerHTML = '';
   if (!ordered.length) {
     const what = app.filter === 'all' ? '' : `${app.filter} `;
-    const where = gv === 'mine' ? 'for the selected GEO' : 'for this scope';
+    const where = gv === 'reopen' ? 'reopened in the last 2 hours' : gv === 'mine' ? 'for the selected GEO' : 'for this scope';
     tbody.innerHTML = `<tr><td colspan="6" class="muted">No ${what}unassigned Sev 1s ${where}.</td></tr>`;
   }
   for (const c of ordered) {
@@ -1341,7 +1451,7 @@ function renderBoard() {
       : d?.userId ? `<strong class="fc fc-${esc(d.rule === 'gho' ? 'returning' : d.rule)}">${esc(byName(d.userId))}</strong><div class="reason">${esc(d.reason)}</div>${altLine(d)}`
         : `<span class="err-text">${esc(d?.reason || 'No eligible engineer')}</span>${altLine(d)}`;
     tr.innerHTML = `
-      <td><a class="case-num" href="${esc(recordUrl(c.Id))}" target="_blank">${esc(c.CaseNumber)}</a><div class="flags">${kindTag(c)}${geoTag(c)}</div>
+      <td><a class="case-num" href="${esc(recordUrl(c.Id))}" target="_blank">${esc(c.CaseNumber)}</a><div class="flags">${reopenTag(c)}${kindTag(c)}${geoTag(c)}${ownerTag(c)}${claimTag(c)}</div>
           <div class="muted small" title="${esc(fmtTime(c.CreatedDate))}">${age(c.CreatedDate)} old · ${esc(scopeWhy(c))}</div></td>
       <td><div class="subject" title="${esc(c.Subject || '')}">${esc(c.Subject || '')}</div></td>
       <td>${esc(c.Account?.Name || '')}${planTag(c.Case_Support_level__c)}</td>
@@ -1362,9 +1472,31 @@ function renderBoard() {
     tbody.append(tr);
   }
 
-
   renderLoad();
   renderToday();
+}
+
+// "Next Up" on the Board bar: who the next New case goes to.
+function paintNextBanner() {
+  const el = $('nextBanner');
+  if (!app.board) { el.hidden = true; return; }
+  const d = decide({ Id: '_', GHO__c: false }, ctx());
+  el.hidden = false;
+  el.textContent = d.userId ? `Next Up: ${byName(d.userId)}` : 'Next Up: Nobody Eligible';
+  el.title = d.reason;
+}
+
+// Where the rotation continues from, and whether Backups are in.
+function paintRotNote() {
+  const p = app.profile;
+  const rot = p.state.rotation || {};
+  const last = [rot.all, rot.primary].filter((x) => x?.id).sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))[0];
+  const g = backupGate(ctx());
+  const from = last ? `Continues From: <strong>${esc(byName(last.id))}</strong>${last.at ? ` (${esc(fmtShort(last.at))})` : ''}` : 'Rotation starts at the first eligible Primary';
+  const gate = !g.hasBackups ? '' : g.open ? ' · <strong>Backups In Rotation</strong>'
+    : ` · Backups Locked: ${g.uncovered.length} Primar${g.uncovered.length > 1 ? 'ies' : 'y'} not yet covered today`;
+  $('rotNote').innerHTML = from + gate;
+  $('rotNote').title = g.uncovered.length ? `Not yet covered today: ${g.uncovered.map(byName).join(', ')}` : '';
 }
 
 function renderLoad() {
@@ -1373,7 +1505,8 @@ function renderLoad() {
   const list = $('loadRows');
   const nextNew = decide({ Id: '_', GHO__c: false }, ctx()).userId;
   app.nextUp = nextNew;
-  // Today's counts come from OrgCS (any assigner) when loaded, else from this tool's daily counter.
+  paintRotNote();
+  // Last-12 h counts come from OrgCS (any assigner) when loaded, else from this tool's counter.
   const todayBy = {};
   if (Array.isArray(b.today)) for (const x of b.today) (todayBy[x.userId] ||= { new: 0, returning: 0 })[x.kind] += 1;
   const local = p.state.daily?.date === today() ? p.state.daily.counts : {};
@@ -1401,7 +1534,7 @@ function renderLoad() {
         <span class="eng-num">${l.active}/${cap}</span>
       </div>
       <div class="meter ${lvl}"><i style="width:${pct}%"></i></div>
-      <div class="eng-meta"><span>Today: ${t.new} New · ${t.returning} Returning</span><span>${l.total || 0} Open</span></div>
+      <div class="eng-meta"><span>Last 12 h: ${t.new} New · ${t.returning} Returning</span><span>${l.total || 0} Open</span></div>
       ${tags.includes('Eligible') ? '' : `<div class="eng-tags">${tags}</div>`}
       ${status ? `<div class="eng-status">${status}</div>` : ''}
     </li>`;
@@ -1418,6 +1551,8 @@ async function doAssign(c, userId, go, other) {
   app.busy = true;
   try { await reloadProfile(); } finally { app.busy = false; }
   const outside = (d) => ({ ...d, userId: null, rotation: null, alt: null, rule: 'override', kind: 'new', reason: `Outside selected GEO (${caseGeoLabel(c)})` });
+  const claimer = app.claims?.get(c.Id);
+  if (claimer && !confirm(`${claimer} is assigning ${c.CaseNumber} right now.\n\nContinue anyway?`)) { other.value = ''; return; }
   let live = c._other ? outside(decide(c, ctx())) : decide(c, ctx());
   if (wasSuggested && live.userId && live.userId !== shownId) {
     if (!confirm(`The suggestion changed (someone else assigned or edited the roster in the meantime).\n\nWas: ${byName(shownId)}\nNow: ${byName(live.userId)} · ${live.reason}\n\nAssign to ${byName(live.userId)} instead?\n(Cancel = stop; pick from Assign To… for someone else.)`)) { renderBoard(); return; }
@@ -1433,7 +1568,7 @@ async function doAssign(c, userId, go, other) {
     const warn = el.ok ? '' : `\n\nWarning: ${e.name} is ${el.why}.`;
     const geoNote = c._other ? `\n${c.CaseNumber} is outside your selected GEO (GEO: ${caseGeoLabel(c)}).` : '';
     if (!confirm(`Assign ${c.CaseNumber} to ${e.name} out of turn?${geoNote}\nThey get +1 and will be skipped once in rotation.${warn}`)) { other.value = ''; return; }
-  } else if (!confirm(`Assign ${c.CaseNumber} to ${e.name}?`)) {
+  } else if (app.settings.confirmAssign !== false && !confirm(`Assign ${c.CaseNumber} to ${e.name}?`)) {
     other.value = '';
     return;
   }
@@ -1449,16 +1584,27 @@ async function doAssign(c, userId, go, other) {
     live = c._other ? outside(decide(c, ctx())) : decide(c, ctx());
     const el = eligibility(e, app.board.load, p.capDefault);
     const cap = el.ok || isSuggested || isRotationPick ? capOf(e, p.capDefault) : null;
-    await data.assignCase({ caseId: c.Id, userId, cap });
+    const held = c.Owner?.Type && c.Owner.Type !== 'Queue' ? c.OwnerId : null;
+    await data.assignCase({ caseId: c.Id, userId, cap, expectOwner: held });
     // Commit against the latest shared state: if another manager assigned in between, the
     // decision is recomputed on their rotation so the pointer never moves backwards.
     let rule;
-    await mutateShared((prof) => {
-      const fresh = c._other ? outside(decide(c, ctx())) : decide(c, ctx());
-      const r = commit(prof.state, fresh, userId, today(), prof.roster);
-      prof.state = r.state;
-      rule = r.rule;
-    });
+    let fresh;
+    try {
+      await mutateShared((prof) => {
+        fresh = c._other ? outside(decide(c, ctx())) : decide(c, ctx());
+        const r = commit(prof.state, fresh, userId, today(), prof.roster);
+        prof.state = r.state;
+        rule = r.rule;
+      });
+    } catch (err) {
+      // OrgCS has the new owner; keep the rotation change locally and replay it on the next refresh,
+      // so it is not counted later as an outside (override) assignment.
+      const q = await store.getPendingCommits(app.profileName);
+      await store.setPendingCommits(app.profileName, [...q, { caseId: c.Id, userId, decision: fresh || live, today: today(), at: new Date().toISOString() }]);
+      rule = commit(app.profile.state, fresh || live, userId, today(), p.roster).rule;
+      toast(`${c.CaseNumber} assigned in OrgCS. Sheet sync pending (${err.message}); it is saved on the next refresh.`, 'bad');
+    }
     const slot = (app.board.load[userId] ||= { active: 0, total: 0, byStatus: {} });
     slot.active += 1;
     slot.total += 1;
@@ -1466,7 +1612,7 @@ async function doAssign(c, userId, go, other) {
     app.board.done.set(c.Id, { name: e.name, rule });
     (app.board.today ||= []).unshift?.({
       caseId: c.Id, caseNumber: c.CaseNumber, subject: c.Subject, account: c.Account?.Name, pt: c.CaseRoutingTaxonomy_Name__c,
-      plan: c.Case_Support_level__c || '', userId, user: e.name, from: c.Owner?.Name || 'queue', by: actor(), at: new Date().toISOString(), kind: live.kind === 'returning' && rule === 'gho' ? 'returning' : 'new',
+      plan: c.Case_Support_level__c || '', userId, user: e.name, from: c.Owner?.Name || 'queue', by: actor(), at: new Date().toISOString(), kind: live.kind === 'returning' && rule === 'gho' ? 'returning' : 'new', reopen: !!c._reopen,
       reason: `${rule === 'override' ? `Manual pick (suggested ${byName(live.userId)}); +1, skipped once` : live.reason} · via Easy Assign`,
     });
     await store.appendLog('assign', {
@@ -1548,6 +1694,10 @@ async function livePulse() {
   try {
     const r = await store.pulse(app.profileName, actor());
     paintOnline(r.online || []);
+    const claims = new Map((r.claims || []).map((x) => [x.caseId, x.name]));
+    const changedClaims = [...claims].join() !== [...(app.claims || new Map())].join();
+    app.claims = claims;
+    if (changedClaims && app.board && !$('tab-board').hidden && !app.busy) renderBoard();
     const mine = app.profile?._meta?.version || 0;
     if (r.version && r.version !== mine && !app.busy) {
       await reloadProfile();
@@ -1681,7 +1831,9 @@ async function init() {
     await store.saveSettings(app.settings);
     syncLoadUi();
   };
-  app.geoView = app.settings.geoView === 'all' ? 'all' : 'mine';
+  app.geoView = ['all', 'reopen'].includes(app.settings.geoView) ? app.settings.geoView : 'mine';
+  $('confirmAssign').checked = app.settings.confirmAssign !== false;
+  $('confirmAssign').onchange = async () => { app.settings.confirmAssign = $('confirmAssign').checked; await store.saveSettings(app.settings); };
   $('geoView').onclick = async (ev) => {
     const v = ev.target.closest('button')?.dataset.v;
     if (!v || v === app.geoView) return;
@@ -1749,8 +1901,15 @@ async function init() {
   $('alertSound').onchange = async () => { app.settings.alertSound = $('alertSound').checked; await store.saveSettings(app.settings); if (app.settings.alertSound) chime(); };
   const closeAlert = () => { $('newAlert').hidden = true; document.title = 'Easy Assign'; };
   $('naClose').onclick = closeAlert;
-  $('naView').onclick = () => {
+  $('naView').onclick = async () => {
     closeAlert();
+    // Fresh cases only in the Reopened section: open it so they are visible.
+    const sec = app.board ? sections(app.board) : null;
+    if (sec && app.freshIds && !sec.mine.some((c) => app.freshIds.has(c.Id)) && sec.reopen.some((c) => app.freshIds.has(c.Id))) {
+      app.geoView = 'reopen';
+      app.settings.geoView = 'reopen';
+      await store.saveSettings(app.settings);
+    }
     showTab('board');
     const first = document.querySelector('#caseRows tr.fresh');
     first?.scrollIntoView({ block: 'center', behavior: 'smooth' });
@@ -1761,6 +1920,11 @@ async function init() {
   app.timer = setInterval(() => {
     if ($('autoRefresh').checked && app.board) guard(() => refreshBoard({ quiet: true }), 'Auto-refresh');
   }, AUTO_MS);
+  // The 2 h rules (new / reopened) move cases between sections between refreshes.
+  setInterval(() => {
+    if (!app.board || app.busy || $('tab-board').hidden) return;
+    if (sectionKey(sections(app.board)) !== app.secKey) renderBoard();
+  }, 60 * 1000);
 
   checkSession();
   showTab(!startErr && app.profile.roster.length ? 'board' : 'setup');

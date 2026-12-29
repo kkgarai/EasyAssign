@@ -19,7 +19,7 @@ The Setup tab fits the window, split 50/50: the top half holds the Scope and Man
 
 **Setup changes are local until you save.** Every edit in Setup (scope, managers, roster, roles, caps, order, Remove / Add Back, Reset Rotation) goes to a draft on this computer. The header shows **Unsaved (N)** with **Save To Web** and **Discard**. The Board and Assign keep using the saved web version until you click **Save To Web**. The draft survives closing the tab. If someone else saved the profile after you started, Save To Web asks before replacing their Scope, Managers and Roster; the web rotation, skip credits and today's counts are always kept. Queued changes are written to the Log on save.
 
-1. **Scope.** Pick one or more **GEO** shifts, set the default max capacity, and pick one or more Product & Topics. **GEO = where GHO cases are handed to**: a case with `GHO__c` = true shows only if its `Preferred_Shift__c` is one of the picked shifts (list read live from OrgCS: AMER, AMER-PST, AMER-EST, LATAM, EMEA, APAC, IST). **Every other case shows for every GEO**: non-GHO cases (whatever their `Support_Region__c`, including blank) and GHO cases with a blank Preferred Shift. Each case shows why it is on the Board ("GHO To AMER-PST" or "Open To All GEOs"). JP is left out everywhere. "Today" and the Returning window follow the time zone of the GEO most picked shifts belong to.
+1. **Scope.** Pick one or more **GEO** shifts, set the default max capacity, and pick one or more Product & Topics. The GEO decides which cases are yours (see **Which cases show** below). Each case shows why it is on the Board. JP is left out everywhere. The Setup page opens with a ready check: GEO, Product & Topic, Roster and Saved To Web.
 2. **Managers.** Select one or more managers, then click **Add managers' engineers to roster**. Their engineers are combined into one shared roster. Managers (anyone flagged as a manager in OrgCS or with active direct reports), swarm leads (any job title containing "Swarm Lead", such as Swarm Lead, Principal Swarm Lead and Senior Principal Swarm Lead), inactive users and frozen users are left out automatically. This also applies to sheet imports, and the check is repeated on every refresh, so someone who later becomes a manager or swarm lead is removed and logged.
 3. **Import From Sheet (optional).** In the Roster card, click **Import From Sheet**. A popup takes a CSV file or a Google Sheet link with the columns `Email` (or `Name`), `Role` (Primary or Backup) and `Order`.
 4. **Roster.**
@@ -72,48 +72,54 @@ How it behaves:
 The forecasted engineer's name is coloured by rule: purple = Returning, blue = next in rotation, amber = Backup, red = no eligible engineer.
 
 
-- The board lists Sev 1 cases that are owned by a queue, match the selected Product & Topics, and are in scope for the selected GEO.
+- The board lists Sev 1 cases that are owned by a queue, match the selected Product & Topics and Success Plans, and are in scope for the selected GEO.
+- **Unassigned Cases** has three sections: **Selected GEO**, **All Sev-1s** (adds cases sent to other GEOs, with "No Forecasted Engineer") and **Reopened** (Sev 1s reopened in the last 2 hours, any GEO, in a queue or held by someone who is not an active roster engineer, tagged Owner: X).
+- **Next Up** on the bar shows who the next New case goes to. The Engineer Load panel shows where the rotation continues from and whether Backups are in.
+- **Confirm Each Assign** (on by default, this browser only): untick to assign the suggested engineer in one click. Out-of-turn picks always ask.
+- A case someone else is assigning right now shows "X Is Assigning…" (needs the latest Apps Script).
 - Use the **All / New / Returning** filter at the top. **All** lists every case, with each one tagged **New** or **Returning** (Returning means GHO). The other two show only that type, and the counts update on every refresh. The forecast does not change with the filter.
 - Each case row shows: tag, case number, age, subject, account, Product & Topic, the forecasted engineer with the reason, **Assign**, and **Assign to…**.
-- Returning cases are listed first. New cases follow, oldest created first.
+- Reopened cases are listed first, then Returning, then New, oldest created first.
 - **Auto-refresh** (on by default) scans every 5 minutes, even when the tab is in the background, as long as the tab stays open. When a scan finds cases that were not on the board in the previous scan, it shows a desktop notification (count, New/Returning split, case numbers) and a toast, and puts the count in the tab title. Clicking the notification opens the board. The first scan after opening the app or switching profile only sets the baseline. Auto-refresh only reads; it never assigns.
-- The left column holds two panes, **Unassigned Cases** and **Today's Assignments**. Together they always fill the window height: with both open they get 50% each, and collapsing one (click its header) gives all the space to the other. Collapse state is remembered.
-- **Today's assignments** (left column, lower pane) lists every Sev 1 in scope that a roster engineer was given since local midnight **and still owns**, by anyone, tagged New or Returning, with the reason and whether it came via Easy Assign or OrgCS. Cases moved back to the queue drop off. It follows the filter.
-- New cases assigned outside Easy Assign (OrgCS, Omni) to a roster engineer count like a manual pick: +1 today and one skip in the rotation, so whoever was next stays next. Each is counted once and logged as `assign-external`. Next Up, Skip and At Capacity tags also show in the Setup roster.
+- The left column holds two panes, **Unassigned Cases** and **Assignments (Last 12 h)**. Together they always fill the window height: with both open they get 50% each, and collapsing one (click its header) gives all the space to the other. Collapse state is remembered.
+- **Assignments (Last 12 h)** (left column, lower pane) lists every Sev 1 in scope that a roster engineer was given in the last 12 hours **and still owns**, by anyone, tagged New or Returning, with the reason and whether it came via Easy Assign or OrgCS. Cases moved back to the queue drop off. It follows the filter.
+- New and Reopened cases assigned outside Easy Assign (OrgCS, Omni) to a roster engineer count like a manual pick: +1 and one skip in the rotation, so whoever was next stays next. Each is counted once and logged as `assign-external`. Next Up, Skip and At Capacity tags also show in the Setup roster.
 - The **theme button** in the header cycles System (follows macOS), Light and Dark (pure black).
-- The **Engineer load** sidebar is fixed on the right and stays in view while you scroll; long rosters scroll inside it. Each engineer shows active/cap with a colour bar (green, amber at two-thirds, red at the cap), today's New and Returning counts (from OrgCS), total open Sev 1s, status chips, and the **Next up** marker. **Available** hides engineers who are removed, inactive, frozen or full. **Collapse** shrinks it to names and counts. Both choices are remembered.
-- A queued case is skipped only when it was GHO'd to a shift not picked under GEO. Non-GHO cases with any or a blank region always show.
+- The **Engineer load** sidebar is fixed on the right and stays in view while you scroll; long rosters scroll inside it. Each engineer shows active/cap with a colour bar (green, amber at two-thirds, red at the cap), last-12 h New and Returning counts (from OrgCS), Skip ×N with when it expires, total open Sev 1s, status chips, and the **Next up** marker. **Available** hides engineers who are removed, inactive, frozen or full. **Collapse** shrinks it to names and counts. Both choices are remembered.
+- If the OrgCS write works but the shared sheet save fails, the row shows "Sheet sync pending" and the rotation change is saved on the next refresh (not counted as an outside assignment).
 
 ## Assignment rules
 
 | Rule | Behaviour |
 |---|---|
 | Capacity | Every open Sev 1 owned by the engineer counts, except those in `Solution Provided`. An engineer at the cap is skipped. |
-| Returning case | A queue-owned case that a roster engineer handled on the previous working day (Monday → Friday). If several did, the latest Friday handler gets it. If nobody on the roster had it on that day (for example it was created on Saturday or Sunday), the first roster engineer who handled it over the weekend gets it. Ownership earlier today does not count: a case moved back to the queue is unassigned and belongs to nobody. Holds shorter than 5 minutes (pass-through transfers) are ignored. Product & Topic changes do not matter; non-roster handlers make it New. Every forecast shows the reason (who, why, which day), plus a **Next Option** (another roster engineer who also handled it) when there is one. If the owner is unavailable, it goes to the rotation as New. The rotation does not move for Returning. |
+| Returning case | A queue-owned case that a roster engineer held during **their own previous shift** (shift hours in the shift's time zone, previous working day; Monday → Friday; holidays from Setup → Shift Hours are skipped like weekends). Engineers without a shift use the calendar day. If several did, the latest Friday handler gets it. If nobody on the roster had it on that day (for example it was created on Saturday or Sunday), the first roster engineer who handled it over the weekend gets it. Ownership earlier today does not count: a case moved back to the queue is unassigned and belongs to nobody. Holds shorter than 5 minutes (pass-through transfers) are ignored. Product & Topic changes do not matter; non-roster handlers make it New. Every forecast shows the reason (who, why, which day), plus a **Next Option** (another roster engineer who also handled it) when there is one. If the owner is unavailable, it goes to the rotation as New. The rotation does not move for Returning. |
 | Returning owner unavailable | If that engineer was removed, is inactive or frozen, or is at capacity, the case is treated as New and goes to the rotation. |
-| New case | Round robin from a saved pointer. The pointer carries over between days. Engineers who were removed, inactive, frozen or at capacity are skipped. |
-| Backup | Backups get a new case only when every Primary is unavailable. |
-| Manual override | The chosen engineer gets +1 and a skip credit. Whoever was next up stays next up. The next time the rotation reaches the credited engineer, it skips them once. |
-| Daily count | The "today" count resets each day (by GEO time zone). The rotation pointer does not reset. |
+| New case | Round robin from a saved pointer. The pointer carries over between days. Engineers who were removed, inactive, frozen, off shift or at capacity are skipped. |
+| Reopened case | Reopened in the last 2 hours: assigned exactly like a New case (same roster, rotation, +1 and skip rules). |
+| Backup | Backups stay out until every Primary has had a New (or Reopened) case today or is unavailable. Then Primaries and Backups share one round robin until the day resets. |
+| Manual override | The chosen engineer gets +1 and a skip credit tied to that case. Whoever was next up stays next up. The next time the rotation reaches the credited engineer, it skips them once. |
+| 12 h window | Only assignments from the last 12 hours count toward +1 and skips. A case moved back to the queue or to someone else undoes its +1 and skip. |
+| Day | The day (for Backups) follows the roster's main shift time zone. The rotation pointer does not reset. |
 
-### GEO of a case
+### Which cases show (GEO)
 
-- **GHO case:** taken from `Preferred_Shift__c`, the shift the case was sent to.
-- **Any other case:** taken from `Support_Region__c`.
+Checked in this order:
 
-The values map to GEOs as follows. JP is left out.
+1. JP region or JP shift: never shown.
+2. Reopened less than 2 hours ago: every GEO (Reopened section).
+3. A Case Routing Log entry set a shift (any Transfer Reason): that shift decides.
+4. Created less than 2 hours ago: every GEO ("New Sev 1 · Open To All (time left)").
+5. `Preferred_Shift__c` (whatever `GHO__c` says): that shift decides.
+6. No shift: every GEO.
 
-| GEO | Values |
-|---|---|
-| AMER | AMER, AMER-PST, AMER-EST, LATAM, LACA |
-| EMEA | EMEA |
-| APAC | APAC, IST |
+A case whose shift is not in your GEO moves to **All Sev-1s** with the reason.
 
 ### Assign safety
 
 When you click **Assign**, the extension:
 
-1. Re-reads the case. If it is no longer owned by a queue, it stops and shows who took it.
+1. Re-reads the case. If it is no longer owned by a queue (or, for a reopened case, by the person shown at the last refresh), it stops and shows who took it.
 2. Re-checks that the engineer is active, not frozen and under capacity.
 3. Updates `OwnerId`.
 4. Re-reads the case to confirm the owner changed.
@@ -166,7 +172,7 @@ Profiles, rosters, rotation and the log live only in the shared Google Sheet. On
 ## Success Plan
 
 - **Setup → 1. Scope → Success Plan** (field `Case_Support_level__c`). Multi-select: tick one or more plans this roster covers, e.g. Signature Success, Premier, Premier+, Partner Premier, Standard. **(No Plan)** covers cases with the field blank. Chosen plans show as chips under the field; click a chip to remove it. **Clear** unticks all, which means every plan.
-- It is part of the profile scope like Product & Topic: it goes to the draft and is shared on **Save To Web**. Cases outside the chosen plans are left out of the Board, the forecast, the rotation and Today's Assignments.
+- It is part of the profile scope like Product & Topic: it goes to the draft and is shared on **Save To Web**. Cases outside the chosen plans are left out of the Board, the forecast, the rotation and Assignments (Last 12 h).
 - The Board title shows the plan scope, and each case shows its plan under the Account.
 
 ## Themes

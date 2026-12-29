@@ -85,6 +85,9 @@
       <h3>Shift Hours</h3>
       <p class="muted small">Each shift is measured in its region's time zone (India-based AMER/EMEA teams work AMER/EMEA hours). Daylight saving is handled automatically. Weekends are off. Engineers with no shift are treated as always on. Manual <strong>Assign To…</strong> still works, with a warning.</p>
       <label class="inline">No new cases in the last <input id="cutoffMin" type="number" min="0" max="240" step="15" style="width:70px"> minutes of a shift</label>
+      <label class="block-label">Holidays (skipped like weekends for Returning)
+        <input id="holidayList" type="text" placeholder="2026-12-25, 2027-01-01" style="width:100%">
+      </label>
       <div class="scroll-box" style="max-height:50vh;margin-top:10px">
         <table>
           <thead><tr><th>Shift</th><th>Time Zone</th><th>Start</th><th>End</th><th>Now There</th></tr></thead>
@@ -151,10 +154,12 @@
           <button data-f="returning">Returning <span class="count" id="cnt-returning">0</span></button>
         </div>
         <strong id="boardTitle"></strong>
+        <span class="next-banner" id="nextBanner" hidden></span>
         <span class="muted small" id="boardMeta"></span>
         <span class="grow"></span>
         <label class="inline" title="Reload the Board from OrgCS every 5 minutes"><input type="checkbox" id="autoRefresh" checked> Auto-Refresh (5 Min)</label>
         <label class="inline" title="When a refresh adds cases to the Board: pop-up on this page, sound and desktop notification"><input type="checkbox" id="alertSound" checked> Alert + Sound</label>
+        <label class="inline" title="Ask before assigning the suggested engineer. Out-of-turn picks always ask. Saved in this browser only."><input type="checkbox" id="confirmAssign" checked> Confirm Each Assign</label>
         <button id="refreshBoard">Refresh</button>
       </div>
       <div class="split">
@@ -166,6 +171,7 @@
             <div class="seg seg-sm" id="geoView" title="Product &amp; Topic and Success Plan always apply. This only changes the GEO filter.">
               <button data-v="mine" class="on">Selected GEO <span class="count" id="gv-mine">0</span></button>
               <button data-v="all">All Sev-1s <span class="count" id="gv-all">0</span></button>
+              <button data-v="reopen" title="Sev 1s reopened in the last 2 hours, any GEO, not held by an active roster engineer">Reopened <span class="count" id="gv-reopen">0</span></button>
             </div>
             <span class="muted small" id="unassignedMeta"></span>
           </div>
@@ -179,9 +185,9 @@
         <div class="pane" id="paneToday" data-pane="today">
           <div class="pane-head">
             <button class="ghost small-btn pane-toggle" title="Collapse or expand"><span class="chev">▾</span></button>
-            <h3>Today's Assignments</h3>
+            <h3>Assignments (Last 12 h)</h3>
             <span class="muted small" id="todayMeta"></span>
-            <span class="muted small hide-narrow">Assigned to a roster engineer since local midnight, by anyone. Follows the filter above.</span>
+            <span class="muted small hide-narrow">Given to a roster engineer in the last 12 hours, by anyone, and still held. Follows the filter above.</span>
           </div>
           <div class="pane-body cases">
             <table>
@@ -213,8 +219,10 @@
             <span class="lk"><i class="sw mid"></i>67%+</span>
             <span class="lk"><i class="sw full"></i>At Cap</span>
             <span class="lk"><span class="tag next">Next Up</span> Next New Case</span>
-            <span class="lk full-row muted">Active excludes Solution Provided. Today: only New counts in rotation. Faded = off shift, removed, inactive or frozen.</span>
+            <span class="lk"><span class="tag credit">Skip ×1</span> Out-Of-Turn Case (12 h)</span>
+            <span class="lk full-row muted">Active excludes Solution Provided. Last 12 h: New and Reopened count in rotation, Returning does not. Backups join once every Primary had a New case today or is unavailable. Faded = off shift, removed, inactive or frozen.</span>
           </div>
+          <div class="rot-note small" id="rotNote"></div>
           <ul class="eng-list" id="loadRows"></ul>
         </aside>
       </div>
@@ -222,6 +230,7 @@
 
     <!-- SETUP -->
     <section id="tab-setup" class="panel" hidden>
+      <p class="setup-check" id="setupCheck"></p>
       <div class="setup-top">
         <div class="card">
           <h3 class="sec-head" data-sec="top"><button type="button" class="ghost small-btn sec-toggle" title="Collapse or expand"><span class="chev">▾</span></button> 1. Scope</h3>
@@ -289,7 +298,7 @@
           <button id="resetRotation" class="ghost">Reset Rotation</button>
           <button id="clearRoster" class="ghost danger">Clear Roster</button>
         </div>
-        <p class="muted small">Order = round-robin order. Primaries first, backups at the end. Rotation carries over day to day; only the "today" count resets.</p>
+        <p class="muted small">Order = round-robin order. Primaries first, backups at the end. Rotation carries over day to day. Backups join the round robin once every Primary had a New case today or is unavailable.</p>
         <div class="scroll-box roster-box">
         <table>
           <thead><tr><th class="chk"><input type="checkbox" id="selAll" title="Select all"></th><th>#</th><th>Engineer</th><th>Manager</th><th>Region / Shift</th><th>Role</th><th>Cap Override</th><th>Status</th><th></th></tr></thead>

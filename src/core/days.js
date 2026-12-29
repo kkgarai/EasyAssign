@@ -30,17 +30,19 @@ export function startOfDay(ymd, tz) {
   return guess - tzOffsetMs(first, tz);
 }
 
-export function previousWorkingDay(ymd) {
+// holidays: optional list of 'YYYY-MM-DD' (profile Setup → Shift Hours) skipped like weekends.
+export function previousWorkingDay(ymd, holidays = []) {
+  const off = new Set(holidays);
   let p = addDays(ymd, -1);
-  while (weekday(p) === 0 || weekday(p) === 6) p = addDays(p, -1);
+  for (let k = 0; k < 30 && (weekday(p) === 0 || weekday(p) === 6 || off.has(p)); k++) p = addDays(p, -1);
   return p;
 }
 
-// Returning window: from the start of the previous working day (Mon -> Fri, so the weekend is
-// included) up to `at`. No holiday calendar: only Saturday and Sunday are skipped.
-export function referenceWindow(tz, at = Date.now()) {
+// Calendar Returning window (engineers without a known shift): from the start of the previous working
+// day (Mon -> Fri, so the weekend and holidays are included) up to `at`.
+export function referenceWindow(tz, at = Date.now(), holidays = []) {
   const today = ymdIn(tz, at);
-  const refDay = previousWorkingDay(today);
+  const refDay = previousWorkingDay(today, holidays);
   // refEnd..todayStart is the weekend gap (empty Tue-Fri).
   return { start: startOfDay(refDay, tz), refEnd: startOfDay(addDays(refDay, 1), tz), end: at, refDay, today, todayStart: startOfDay(today, tz), tz };
 }
