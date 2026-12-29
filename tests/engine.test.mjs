@@ -353,3 +353,15 @@ test('board scope: GHO by Preferred_Shift__c, everything else open to all geos, 
   assert.ok(caseInScope(gho, ['APAC']));
   assert.ok(caseInScope({ ...gho, _route: { Transfer_Reason__c: 'Chat/Voice' } }, regs));
 });
+
+test('reconcileTracked keeps only the last 12 h and drops unbacked skip credits', async () => {
+  const { reconcileTracked } = await import('../src/core/engine.js');
+  const now = Date.parse('2026-12-29T18:00:00Z');
+  const st = {
+    credits: { u1: 1, u2: 2 },
+    daily: { date: '2026-12-29', counts: { u1: 1, u2: 2 } },
+    track: { a: { u: 'u2', c: 1, d: '2026-12-29', at: '2026-12-29T10:00:00Z' }, b: { u: 'u2', c: 1, d: '2026-12-28', at: '2026-12-28T22:12:00Z' } },
+  };
+  const r = reconcileTracked(st, {}, '2026-12-29', now);
+  assert.deepEqual([r.state.credits, r.state.daily.counts, Object.keys(r.state.track)], [{ u2: 1 }, { u2: 1 }, ['a']]);
+});

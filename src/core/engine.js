@@ -250,6 +250,7 @@ export function absorbExternal(state, todayList, today) {
   const ids = [];
   for (const x of todayList || []) {
     if (x.kind !== 'new' || mine.has(x.caseId) || ext.has(x.caseId)) continue;
+    if (String(s.track[x.caseId]?.u || '').slice(0, 15) === String(x.userId).slice(0, 15)) continue;
     ext.add(x.caseId);
     s.credits[x.userId] = (s.credits[x.userId] || 0) + 1;
     daily.counts[x.userId] = (daily.counts[x.userId] || 0) + 1;
@@ -284,7 +285,24 @@ export function reconcileTracked(state, owners, today, now = Date.now()) {
     delete s.track[cid];
     undone.push({ caseId: cid, userId: t.u, credit: !!t.c, owner: owners[cid] || '' });
   }
-  s.daily = daily;
+  // Only the last 12 h count: per-engineer counts are the tracked cases they still hold, and a skip
+  // credit must be backed by a tracked override (older or untracked credits are dropped).
+  const counts = {};
+  const backed = {};
+  for (const t of Object.values(s.track)) {
+    counts[t.u] = (counts[t.u] || 0) + 1;
+    if (t.c) backed[t.u] = (backed[t.u] || 0) + 1;
+  }
+  for (const [u, n] of Object.entries(s.credits)) {
+    const keep = Math.min(n, backed[u] || 0);
+    if (keep > 0) s.credits[u] = keep; else delete s.credits[u];
+  }
+  const keys = new Set(Object.keys(s.track));
+  s.daily = {
+    ...(daily?.date === today ? daily : {}), date: today, counts,
+    cases: (daily?.date === today ? daily.cases || [] : []).filter((x) => keys.has(x)),
+    ext: (daily?.date === today ? daily.ext || [] : []).filter((x) => keys.has(x)),
+  };
   return { state: s, undone };
 }
 

@@ -2,7 +2,7 @@ import { setInstance, userInfo, recordUrl } from '../core/sf.js';
 import * as data from '../core/data.js';
 import * as store from '../core/store.js';
 import { regionsOf, homeGeo, regionLabel, BLANK, GEO_MAP, OUT_OF_SCOPE, caseInScope, scopeWhy, caseGeoLabel, routedShift } from '../core/geo.js';
-import { simulate, decide, commit, normalizeOrder, eligibility, capOf, tierOf, ensureDaily, sortCases, caseKind as kindOf, rosterMap, handoverOwner, absorbExternal, reconcileTracked } from '../core/engine.js';
+import { simulate, decide, commit, normalizeOrder, eligibility, capOf, tierOf, ensureDaily, sortCases, caseKind as kindOf, rosterMap, handoverOwner, absorbExternal, reconcileTracked, TRACK_MS } from '../core/engine.js';
 import { referenceWindow } from '../core/days.js';
 import { shiftTable, shiftState, shiftBlock, fmtMins, CUTOFF_DEFAULT, SHIFT_DEFAULTS } from '../core/shifts.js';
 import { rosterRowsFromCsv, googleSheetCsvUrl, toCsv } from '../core/csv.js';
@@ -55,8 +55,17 @@ function toast(msg, kind = '') {
   toast.h = setTimeout(() => { t.hidden = true; }, kind === 'bad' ? 9000 : 4000);
 }
 
-function today(geo = app.profile.geo) {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: GEO_TZ[geo] || 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+// Day and Returning window follow the roster's shift time zone (most common shift among the roster),
+// falling back to the GEO's zone.
+function profileTz(p = app.profile) {
+  const t = shiftTable(p?.shifts);
+  const n = {};
+  for (const e of p?.roster || []) { const z = !e.removed && t[e.shift]?.tz; if (z) n[z] = (n[z] || 0) + 1; }
+  return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] || GEO_TZ[p?.geo] || 'UTC';
+}
+
+function today() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: profileTz(), year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 }
 
 function age(iso) {
@@ -1048,7 +1057,7 @@ async function refreshBoard({ quiet = false } = {}) {
       data.fetchLoad(ids),
       data.fetchOwnerHistory([...mine, ...rest].map((c) => c.Id)),
     ]);
-    const window = referenceWindow(GEO_TZ[p.geo] || 'UTC');
+    const window = referenceWindow(profileTz(p));
     const todayList = await fetchTodayAssignments(p, window).catch((err) => ({ error: err.message }));
     if (Array.isArray(todayList)) await syncExternal(todayList);
     app.board = { cases: mine, rest, load, history, window, today: todayList, allPlans, at: new Date(), done: new Map() };
@@ -1080,15 +1089,11 @@ async function syncExternal(todayList) {
     const rec = reconcileTracked(prof.state, ownerIds, today());
     undone = rec.undone;
     let s = rec.state;
-    const d = s.daily;
-    const seed = !d.ext && !d.cases && Object.keys(d.counts || {}).length && !Object.keys(s.track || {}).length;
-    if (seed) d.ext = todayList.map((x) => x.caseId);
-    else {
-      const r = absorbExternal(s, todayList, today());
-      s = { ...s, ...r.state };
-      ids = r.ids;
-    }
-    changed = !!(legacy || undone.length || ids.length || seed || JSON.stringify(s.track || {}) !== JSON.stringify(prof.state.track || {}));
+    const r = absorbExternal(s, todayList, today());
+    s = reconcileTracked({ ...s, ...r.state }, {}, today()).state;
+    ids = r.ids;
+    const pick = (x) => JSON.stringify([x.track || {}, x.credits || {}, x.daily?.counts || {}, x.daily?.date]);
+    changed = !!(legacy || undone.length || ids.length || pick(s) !== pick(prof.state));
     prof.state = { ...prof.state, ...s };
     if (!changed) throw Object.assign(new Error('no-op'), { noop: true });
   }).catch((err) => { if (!err?.noop) throw err; });
@@ -1184,7 +1189,7 @@ const kindTag = (c, kind = caseKind(c)) => (kind === 'returning'
 // owned by that roster engineer. A case moved back to the queue is unassigned, so it counts for nobody.
 // Returning if the engineer was its handover owner (previous working day / weekend), else New.
 async function fetchTodayAssignments(p, window) {
-  const since = new Date(window.todayStart).toISOString();
+  const since = new Date(Date.now() - TRACK_MS).toISOString();
   const rows = await data.fetchTodayOwnerChanges(p.taxonomyIds, since);
   const byId = rosterMap(p.roster);
   const match = (v) => [...byId.keys()].find((id) => id.slice(0, 15) === String(v).slice(0, 15));
@@ -1199,7 +1204,7 @@ async function fetchTodayAssignments(p, window) {
     const uid = match(r.NewValue);
     const ho = handoverOwner(hist[r.CaseId], byId, window);
     const mine = ho?.candidates.find((x) => x.id === uid);
-    const viaTool = (p.state.daily?.date === today() ? p.state.daily.cases || [] : []).includes(r.CaseId);
+    const viaTool = (p.state.daily?.date === today() ? p.state.daily.cases || [] : []).includes(r.CaseId) || p.state.track?.[r.CaseId]?.c === 0;
     const how = viaTool ? 'Easy Assign' : 'OrgCS';
     return {
       caseId: r.CaseId, caseNumber: r.Case?.CaseNumber, subject: r.Case?.Subject, account: r.Case?.Account?.Name,
