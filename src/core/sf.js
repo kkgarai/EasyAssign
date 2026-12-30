@@ -84,6 +84,10 @@ export function post(path, body) {
   return call(`/services/data/${API}${path}`, { method: 'POST', body: JSON.stringify(body) });
 }
 
+// User Interface API (applies lookup filters the same way the OrgCS record page does).
+export const uiGet = (path) => call(`/services/data/${API}/ui-api${path}`);
+export const uiPost = (path, body) => call(`/services/data/${API}/ui-api${path}`, { method: 'POST', body: JSON.stringify(body) });
+
 export function describe(sobject) {
   return call(`/services/data/${API}/sobjects/${sobject}/describe`);
 }

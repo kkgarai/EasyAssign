@@ -1,5 +1,5 @@
 // OrgCS reads/writes used by Easy Assign.
-import { queryAll, patch, idList, chunk, soqlStr, sameId, SfError, describe } from './sf.js';
+import { queryAll, patch, idList, chunk, soqlStr, soqlLike, sameId, SfError, describe, uiGet, uiPost } from './sf.js';
 import { isJpUser, OUT_OF_SCOPE } from './geo.js';
 import { buildLoad, addBacklog } from './engine.js';
 
@@ -249,3 +249,39 @@ export async function assignCase({ caseId, userId, cap, backlog = null, expectOw
   }
   return { case: after, fromQueue: before.Owner?.Name };
 }
+
+// Values a Case lookup field may take, from OrgCS. Uses the UI API lookups resource with the case as the
+// source record (plus the filter's controlling fields), so OrgCS applies the field's lookup filter.
+// Falls back to a plain name search on the target object (filter not applied) if the UI API fails.
+// Returns { items: [{ id, name }], filtered }.
+let caseInfo = null;
+export async function lookupOptions(caseId, field, target, q = '') {
+  const term = String(q || '').trim();
+  try {
+    caseInfo ||= await uiGet('/object-info/Case');
+    const fi = caseInfo.fields?.[field] || {};
+    const ctl = (fi.filteredLookupInfo?.controllingFields || []).filter((n) => n !== 'Id');
+    const src = { Id: caseId };
+    if (ctl.length) {
+      const [r] = await queryAll(`SELECT ${ctl.join(', ')} FROM Case WHERE Id IN (${idList([caseId])})`);
+      for (const n of ctl) src[n] = r?.[n] ?? null;
+    }
+    const qs = new URLSearchParams({ pageSize: '25', searchType: term.length >= 2 ? 'Search' : 'Recent' });
+    if (term.length >= 2) qs.set('q', term);
+    const t = target || fi.referenceToInfos?.[0]?.apiName;
+    if (t) qs.set('targetApiName', t);
+    const body = await uiPost(`/lookups/Case/${field}?${qs}`, { sourceRecord: { fields: src } });
+    const recs = Array.isArray(body?.records) ? body.records : Object.values(body?.lookupResults || {}).flatMap((x) => x?.records || []);
+    const nameOf = (r) => r.fields?.Name?.displayValue || r.fields?.Name?.value
+      || Object.values(r.fields || {}).map((v) => v?.displayValue || (typeof v?.value === 'string' ? v.value : '')).find(Boolean) || r.id;
+    return { items: recs.map((r) => ({ id: r.id, name: nameOf(r) })), filtered: true };
+  } catch (err) {
+    if (!target || err?.code === 'SESSION_EXPIRED' || err?.code === 'NO_SESSION') throw err;
+    const where = term.length >= 2 ? ` WHERE Name LIKE ${soqlLike(term)}` : '';
+    const rows = await queryAll(`SELECT Id, Name FROM ${target}${where} ORDER BY Name LIMIT 25`);
+    return { items: rows.map((r) => ({ id: r.Id, name: r.Name })), filtered: false };
+  }
+}
+
+// Sets lookup values the user picked on the case (only the fields given).
+export const updateCaseFields = (caseId, values) => patch('Case', caseId, values);

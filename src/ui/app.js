@@ -861,6 +861,7 @@ function bindShiftDialog() {
 
 function bindSetup() {
   bindRemoveDialog();
+  bindAssignErrDialog();
   bindShiftDialog();
   $('sortRoster').onclick = async () => {
     if (!S().roster.length) return toast('The roster is empty.');
@@ -1592,7 +1593,7 @@ function renderLoad() {
   list.scrollTop = scroll;
 }
 
-async function doAssign(c, userId, go, other) {
+async function doAssign(c, userId, go, other, opts = {}) {
   if (!userId) return;
   if (app.busy) { toast('Another action is running. Try again in a moment.'); other.value = ''; return; }
   const shownId = userId;
@@ -1617,8 +1618,8 @@ async function doAssign(c, userId, go, other) {
     const el = eligibility(e, app.board.load, limits(p), shiftOpts(p));
     const warn = el.ok ? '' : `\n\nWarning: ${e.name} is ${el.why}.`;
     const geoNote = c._other ? `\n${c.CaseNumber} is outside your selected GEO (GEO: ${caseGeoLabel(c)}).` : '';
-    if (!confirm(`Assign ${c.CaseNumber} to ${e.name} out of turn?${geoNote}\nThey get +1 and will be skipped once in rotation.${warn}`)) { other.value = ''; return; }
-  } else if (app.settings.confirmAssign !== false && !confirm(`Assign ${c.CaseNumber} to ${e.name}?`)) {
+    if (!opts.noConfirm && !confirm(`Assign ${c.CaseNumber} to ${e.name} out of turn?${geoNote}\nThey get +1 and will be skipped once in rotation.${warn}`)) { other.value = ''; return; }
+  } else if (!opts.noConfirm && app.settings.confirmAssign !== false && !confirm(`Assign ${c.CaseNumber} to ${e.name}?`)) {
     other.value = '';
     return;
   }
@@ -1684,7 +1685,7 @@ async function doAssign(c, userId, go, other) {
   } catch (err) {
     const ex = await explainAssignError(err, c, e);
     app.board.done.set(c.Id, { error: ex.short });
-    showAssignError(ex, c);
+    showAssignError(ex, c, userId);
     await store.appendLog('assign-failed', { caseId: c.Id, caseNumber: c.CaseNumber, userId, user: e.name, detail: err.message, by: actor(), profile: app.profileName });
   } finally {
     if (claimed) await store.release(app.profileName, c.Id, userId);
@@ -1695,7 +1696,7 @@ async function doAssign(c, userId, go, other) {
 
 // Plain-language reason for a failed Assign: { title, what, field, fix, short, raw }.
 let caseFields = null;
-// Lookup fields to fix, as "Label (API name): current value". Uses the fields OrgCS named; if it named
+// Lookup fields to fix: [{ name, label, target, id, display }]. Uses the fields OrgCS named; if it named
 // none, every lookup field on Case that has a lookup filter and a value on this case.
 async function lookupFieldsToFix(caseId, named) {
   try {
@@ -1717,12 +1718,13 @@ async function lookupFieldsToFix(caseId, named) {
   return list
     .filter((f) => named.length || rec[f.name])
     .map((f) => {
-      const id = rec[f.name];
+      const id = rec[f.name] || '';
       const nm = f.relationshipName ? rec[f.relationshipName]?.Name : '';
-      const val = id ? ` — current value: ${nm ? `${nm} (${id})` : id}` : '';
-      return `${f.label || f.name} (${f.name})${val}`;
+      return { name: f.name, label: f.label || f.name, target: f.referenceTo?.[0] || '', id, display: id ? (nm ? `${nm} (${id})` : id) : '' };
     });
 }
+
+const fieldLine = (f) => `${f.label} (${f.name})${f.display ? ` — current value: ${f.display}` : ''}`;
 
 async function explainAssignError(err, c, e) {
   const raw = `${err.code ? `[${err.code}] ` : ''}${err.message || err}`;
@@ -1730,16 +1732,19 @@ async function explainAssignError(err, c, e) {
   const base = { raw, field: '' };
   if (err.code === 'LOOKUP_FILTER') {
     const named = [...new Set((err.details || []).flatMap((d) => d.fields || []))];
-    const fields = await lookupFieldsToFix(c.Id, named);
+    const pick = await lookupFieldsToFix(c.Id, named);
+    const fields = pick.map(fieldLine);
     return {
       ...base,
+      pick,
       title: `OrgCS Blocked The Owner Change On ${c.CaseNumber}`,
-      what: `The case was NOT assigned to ${who}. OrgCS re-checks every lookup field on the case when it is saved, and one of them holds a value its lookup filter no longer allows. Easy Assign changes only the owner, so it cannot get past this.`,
+      what: `The case was NOT assigned to ${who}. OrgCS re-checks every lookup field on the case when it is saved, and one of them holds a value its lookup filter no longer allows. Pick a valid value below to fix it and assign in one step, or fix it in OrgCS.`,
       field: !fields.length ? 'OrgCS did not say which field, and no filtered lookup field on this case has a value. Check the lookup fields on the case in OrgCS.'
         : named.length ? `Field to fix:\n${fields.join('\n')}`
         : `OrgCS did not name the field. One of these lookup fields (they have lookup filters) is the likely cause:\n${fields.join('\n')}`,
-      fix: 'Open the case in OrgCS, pick a valid value for that field and save the case, then click Assign again.',
-      short: `Not assigned: a lookup field on the case fails its OrgCS filter${fields.length ? ` (${fields.map((x) => x.split(' — ')[0]).join(', ')})` : ''}. Fix it in OrgCS, then Assign again.`,
+      fix: pick.length ? 'Pick a new value below (the list comes from OrgCS and follows the lookup filter) and click Save Field & Assign. Or open the case in OrgCS, fix the field there, then click Assign again.'
+        : 'Open the case in OrgCS, pick a valid value for that field and save the case, then click Assign again.',
+      short: `Not assigned: a lookup field on the case fails its OrgCS filter${pick.length ? ` (${pick.map((f) => `${f.label} (${f.name})`).join(', ')})` : ''}. Fix it, then Assign again.`,
     };
   }
   const known = {
@@ -1754,7 +1759,7 @@ async function explainAssignError(err, c, e) {
   return { ...base, title: `${known[0]} (${c.CaseNumber})`, what: `The case was NOT assigned. ${err.message || err}`, fix: known[1], short: `Not assigned: ${err.message || err}` };
 }
 
-function showAssignError(ex, c) {
+function showAssignError(ex, c, userId) {
   $('aeTitle').textContent = ex.title;
   $('aeWhat').textContent = ex.what;
   $('aeField').hidden = !ex.field;
@@ -1762,8 +1767,96 @@ function showAssignError(ex, c) {
   $('aeFix').textContent = ex.fix;
   $('aeRaw').textContent = ex.raw;
   $('aeOpen').href = recordUrl(c.Id);
+  app.aeCtx = { c, userId, pick: ex.pick || [] };
+  renderFixer(c, ex.pick || []);
   const dlg = $('assignErrDlg');
   if (!dlg.open) dlg.showModal();
+}
+
+// One OrgCS-backed picker per lookup field to fix. The list follows the field's lookup filter.
+function renderFixer(c, pick) {
+  const box = $('aeFixer');
+  app.aeChoice = {};
+  box.hidden = !pick.length;
+  $('aeSave').hidden = !pick.length;
+  $('aeSave').disabled = true;
+  $('aeSave').textContent = pick.length > 1 ? 'Save Fields & Assign' : 'Save Field & Assign';
+  $('aeSaveErr').hidden = true;
+  box.innerHTML = pick.map((f) => `<div class="ae-pick" data-f="${esc(f.name)}" data-t="${esc(f.target)}">
+      <div><b>${esc(f.label)}</b> <span class="muted small">(${esc(f.name)})</span></div>
+      <div class="muted small">Current value: ${esc(f.display || 'empty')}</div>
+      <input type="search" placeholder="Search ${esc(f.label)} in OrgCS…">
+      <ul class="ae-results"><li class="muted small">Loading values from OrgCS…</li></ul>
+      <div class="ae-chosen small"></div>
+    </div>`).join('');
+  for (const el of box.querySelectorAll('.ae-pick')) {
+    const f = el.dataset.f;
+    const inp = el.querySelector('input');
+    const ul = el.querySelector('.ae-results');
+    const chosen = el.querySelector('.ae-chosen');
+    let seq = 0;
+    let h;
+    const load = async () => {
+      const my = ++seq;
+      ul.innerHTML = '<li class="muted small">Searching OrgCS…</li>';
+      try {
+        const r = await data.lookupOptions(c.Id, f, el.dataset.t, inp.value);
+        if (my !== seq) return;
+        const short = inp.value.trim().length < 2;
+        ul.innerHTML = (r.items.length
+          ? r.items.map((x) => `<li><button type="button" class="ae-opt${app.aeChoice[f]?.id === x.id ? ' sel' : ''}" data-id="${esc(x.id)}" data-n="${esc(x.name)}">${esc(x.name)}</button></li>`).join('')
+          : `<li class="muted small">${short ? 'Type at least 2 characters to search.' : 'No matching values in OrgCS.'}</li>`)
+          + (r.filtered ? '' : '<li class="warn-text small">The OrgCS lookup filter could not be applied to this list, so OrgCS may still refuse a value.</li>');
+      } catch (err) {
+        if (my === seq) ul.innerHTML = `<li class="err-text small">Could not load values: ${esc(err.message || err)}</li>`;
+      }
+    };
+    inp.oninput = () => { clearTimeout(h); h = setTimeout(load, 350); };
+    ul.onclick = (ev) => {
+      const b = ev.target.closest('.ae-opt');
+      if (!b) return;
+      app.aeChoice[f] = { id: b.dataset.id, name: b.dataset.n };
+      ul.querySelectorAll('.ae-opt').forEach((x) => x.classList.toggle('sel', x === b));
+      chosen.textContent = `New value: ${b.dataset.n}`;
+      $('aeSave').disabled = false;
+    };
+    load();
+  }
+}
+
+function bindAssignErrDialog() {
+  $('aeSave').onclick = async () => {
+    const { c, userId, pick } = app.aeCtx || {};
+    const ch = app.aeChoice || {};
+    const names = Object.keys(ch);
+    if (!c || !names.length) return;
+    const btn = $('aeSave');
+    const label = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = 'Saving…';
+    $('aeSaveErr').hidden = true;
+    try {
+      await data.updateCaseFields(c.Id, Object.fromEntries(names.map((n) => [n, ch[n].id])));
+    } catch (err) {
+      $('aeSaveErr').textContent = `OrgCS did not save the field: ${err.message || err}`;
+      $('aeSaveErr').hidden = false;
+      btn.disabled = false;
+      btn.textContent = label;
+      return;
+    }
+    for (const n of names) {
+      const f = pick.find((x) => x.name === n) || { label: n, display: '' };
+      await store.appendLog('case-field', {
+        caseId: c.Id, caseNumber: c.CaseNumber, rule: 'fix',
+        detail: `${f.label} (${n}): ${f.display || 'empty'} → ${ch[n].name} (${ch[n].id}) · set from the Assign error pop-up`,
+        by: actor(), profile: app.profileName, geo: app.profile.geo,
+      });
+    }
+    $('assignErrDlg').close();
+    toast(`${c.CaseNumber}: ${names.map((n) => (pick.find((x) => x.name === n)?.label || n)).join(', ')} updated. Assigning again…`, 'ok');
+    const stub = { disabled: false, value: '' };
+    if (userId) await doAssign(c, userId, stub, { ...stub }, { noConfirm: true });
+  };
 }
 
 // Header shows the OrgCS user when the browser session works, or a red "Sign In To OrgCS".

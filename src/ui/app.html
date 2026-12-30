@@ -48,11 +48,14 @@
       <h3 id="aeTitle">Could Not Assign</h3>
       <p id="aeWhat"></p>
       <p id="aeField" class="ae-field" hidden></p>
+      <div id="aeFixer" hidden></div>
+      <p id="aeSaveErr" class="err-text small" hidden></p>
       <p class="small"><b>What to do:</b> <span id="aeFix"></span></p>
       <details class="small muted"><summary>Technical details</summary><code id="aeRaw"></code></details>
       <div class="dlg-actions">
         <a id="aeOpen" class="hdr-btn" target="_blank" rel="noopener">Open Case In OrgCS</a>
-        <button type="submit" id="aeOk">OK</button>
+        <button type="button" id="aeSave" hidden disabled>Save Field &amp; Assign</button>
+        <button type="submit" id="aeOk" class="ghost">Close</button>
       </div>
     </form>
   </dialog>

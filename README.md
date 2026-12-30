@@ -167,6 +167,8 @@ When you click **Assign**, the extension:
 2. Re-checks that the engineer is active, not frozen, under Sev-1 capacity and not above Max Backlog.
 3. Updates `OwnerId`.
 4. Re-reads the case to confirm the owner changed.
+
+If anything fails, a pop-up says the case was **not** assigned, why, and what to do, with an **Open Case In OrgCS** button. If OrgCS blocks the owner change because a lookup field on the case fails its lookup filter (`FIELD_FILTER_VALIDATION_EXCEPTION`), for example **Product Feature** (`CaseReportingTaxonomy__c`), the pop-up names the field and its current value and lets you pick a new value. The list comes from OrgCS and follows the field's lookup filter. **Save Field & Assign** writes only that field, logs the old and new value (`case-field`), then assigns again. Nothing else on the case is changed.
 5. Posts on the case's Chatter feed (internal users only), mentioning the engineer and their manager:
 
    > Hi @Engineer, A New Sev-1 case has been assigned to you. Please prioritise!!!
