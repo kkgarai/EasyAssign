@@ -126,6 +126,7 @@
           <option>Meeting / Event</option>
           <option>Escalation / Swarm Duty</option>
           <option>Shift Change</option>
+          <option>High Backlog</option>
           <option>Other</option>
         </select>
       </label>
@@ -216,13 +217,14 @@
           </div>
           <div class="legend" id="loadLegend" hidden>
             <span class="lk"><b>3/5</b> Active / Cap</span>
-            <span class="lk"><b>Open</b> Incl. Solution Provided</span>
+            <span class="lk"><b>Open</b> Sev 1s Incl. Solution Provided</span>
+            <span class="lk"><b>Backlog 12/15</b> All Open / Max Backlog</span>
             <span class="lk"><i class="sw ok"></i>Under 67%</span>
             <span class="lk"><i class="sw mid"></i>67%+</span>
             <span class="lk"><i class="sw full"></i>At Cap</span>
             <span class="lk"><span class="tag next">Next Up</span> Next New Case</span>
             <span class="lk"><span class="tag credit">Skip ×1</span> Out-Of-Turn Case (12 h)</span>
-            <span class="lk full-row muted">Active excludes Solution Provided. Last 12 h: New and Reopened count in rotation, Returning does not. Backups join once every Primary had a New case today or is unavailable. Faded = off shift, removed, inactive or frozen.</span>
+            <span class="lk full-row muted">Active excludes Solution Provided. Backlog = all open cases, any severity, vs Max Backlog (above it = High Backlog, skipped). Last 12 h: New and Reopened count in rotation, Returning does not. Backups join once every Primary had a New case today or is unavailable. Faded = off shift, removed, inactive or frozen.</span>
           </div>
           <div class="rot-note small" id="rotNote"></div>
           <ul class="eng-list" id="loadRows"></ul>
@@ -247,8 +249,11 @@
                 </div>
               </details>
             </div>
-            <label>Max Capacity (Default)
+            <label title="Open Sev 1s (excluding Solution Provided) an engineer can hold. At the cap they are skipped as At Sev-1 Capacity.">Max Sev-1 Capacity
               <input id="capDefault" type="number" min="1" max="50" step="1" style="width:90px">
+            </label>
+            <label title="All open cases an engineer owns, any severity and status. Above this they are skipped as High Backlog.">Max Backlog
+              <input id="backlogDefault" type="number" min="1" max="200" step="1" style="width:90px">
             </label>
             <div class="plan-field grow">
               <span>Success Plans</span>
@@ -296,6 +301,7 @@
           <button id="bulkClear" class="ghost" hidden>Clear Selection</button>
           <button id="openImport" class="ghost">Import From Sheet</button>
           <button id="sortRoster" class="ghost" title="Re-sort Primaries A–Z and Backups A–Z">Sort A–Z</button>
+          <button id="sortShift" class="ghost" title="Re-sort by shift start time (e.g. AMER-EST before AMER-PST), A–Z within each shift; Primaries then Backups">Sort By Shift</button>
           <button id="openShifts" class="ghost">Shift Hours</button>
           <button id="recheckRoster" class="ghost">Re-check Status</button>
           <button id="resetRotation" class="ghost">Reset Rotation</button>
@@ -304,7 +310,7 @@
         <p class="muted small">Order = round-robin order. Primaries first, backups at the end. Rotation carries over day to day. Backups join the round robin once every Primary had a New case today or is unavailable.</p>
         <div class="scroll-box roster-box">
         <table>
-          <thead><tr><th class="chk"><input type="checkbox" id="selAll" title="Select all"></th><th>#</th><th>Engineer</th><th>Manager</th><th>Region / Shift</th><th>Role</th><th>Cap Override</th><th>Status</th><th></th></tr></thead>
+          <thead><tr><th class="chk"><input type="checkbox" id="selAll" title="Select all"></th><th>#</th><th>Engineer</th><th>Manager</th><th>Region / Shift</th><th>Role</th><th>Sev-1 Cap Override</th><th>Backlog Override</th><th>Status</th><th></th></tr></thead>
           <tbody id="rosterRows"></tbody>
         </table>
         </div>

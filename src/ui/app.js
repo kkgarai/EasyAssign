@@ -3,7 +3,7 @@ import * as data from '../core/data.js';
 import { postAssignChatter } from '../core/chatter.js';
 import * as store from '../core/store.js';
 import { regionsOf, homeGeo, regionLabel, BLANK, GEO_MAP, OUT_OF_SCOPE, caseInScope, scopeWhy, caseGeoLabel, isJpCase, isReopenFresh, FRESH_MS } from '../core/geo.js';
-import { simulate, decide, commit, normalizeOrder, sortByName, eligibility, capOf, tierOf, ensureDaily, sortCases, caseKind as kindOf, rosterMap, handoverOwner, absorbExternal, reconcileTracked, TRACK_MS, backupGate } from '../core/engine.js';
+import { simulate, decide, commit, normalizeOrder, sortByName, sortByShift, eligibility, capOf, backlogOf, backlogText, BACKLOG_DEFAULT, tierOf, ensureDaily, sortCases, caseKind as kindOf, rosterMap, handoverOwner, absorbExternal, reconcileTracked, TRACK_MS, backupGate } from '../core/engine.js';
 import { referenceWindow } from '../core/days.js';
 import { shiftTable, shiftState, shiftBlock, fmtMins, CUTOFF_DEFAULT, SHIFT_DEFAULTS } from '../core/shifts.js';
 import { rosterRowsFromCsv, googleSheetCsvUrl, toCsv } from '../core/csv.js';
@@ -156,7 +156,7 @@ async function mutateShared(fn) {
 // Setup edits go to a local draft (chrome.storage.local, one per profile). The Board and Assign keep
 // using the saved web copy (app.profile) until Save To Web, so half-done edits never route cases.
 // S() is the copy Setup reads and edits: the draft if one exists, else a fresh clone of the web copy.
-const SETUP_KEYS = ['geo', 'regions', 'capDefault', 'managerIds', 'taxonomyIds', 'plans', 'roster', 'excluded', 'shifts', 'cutoffMin', 'holidays'];
+const SETUP_KEYS = ['geo', 'regions', 'capDefault', 'backlogDefault', 'managerIds', 'taxonomyIds', 'plans', 'roster', 'excluded', 'shifts', 'cutoffMin', 'holidays'];
 
 function S() {
   app.draft ||= { base: app.profile?._meta?.version || 0, profile: structuredClone(app.profile), changes: [], dirty: false };
@@ -273,7 +273,7 @@ function paintStorage() {
   if ($('setupCheck') && !$('tab-setup').hidden) paintSetupCheck();
   if ($('draftNote')) $('draftNote').hidden = !dirty;
   if (dirty) {
-    const LABELS = { geo: 'GEO', regions: 'GEO', capDefault: 'Max Capacity', managerIds: 'Managers', taxonomyIds: 'Product & Topic', plans: 'Success Plans', roster: 'Roster', excluded: 'Roster', shifts: 'Shift Hours', cutoffMin: 'Shift Cut-Off', holidays: 'Holidays', rotation: 'Rotation Reset' };
+    const LABELS = { geo: 'GEO', regions: 'GEO', capDefault: 'Max Sev-1 Capacity', backlogDefault: 'Max Backlog', managerIds: 'Managers', taxonomyIds: 'Product & Topic', plans: 'Success Plans', roster: 'Roster', excluded: 'Roster', shifts: 'Shift Hours', cutoffMin: 'Shift Cut-Off', holidays: 'Holidays', rotation: 'Rotation Reset' };
     const parts = [...new Set(diff.map((k) => LABELS[k] || k))];
     b.className = 'tag cap';
     b.textContent = `${id ? `${id} · ` : ''}Unsaved (${parts.length})`;
@@ -427,13 +427,11 @@ function statusTags(e, load) {
     if (sb?.code === 'off') tags.push(`<span class="tag off" title="${esc(`${st.label}, ${st.tz}. Starts in ${fmtMins(st.startsIn)}`)}">Off Shift</span>`);
     else if (sb?.code === 'ending') tags.push(`<span class="tag cap" title="${esc(`${st.label}, ${st.tz}. No new cases in the last ${so.cutoffMin} min`)}">Ends In ${esc(fmtMins(st.minsLeft))}</span>`);
   }
-  if (load) {
-    const el = eligibility(e, load, P.capDefault);
-    if (!el.ok && el.why.startsWith('at capacity')) tags.push('<span class="tag cap">At Capacity</span>');
-  }
-  if (!load && app.board) {
-    const el = eligibility(e, app.board.load, app.profile.capDefault);
-    if (!el.ok && el.why.startsWith('at capacity')) tags.push('<span class="tag cap">At Capacity</span>');
+  const L = load || app.board?.load;
+  if (L) {
+    const el = eligibility(e, L, limits(load ? P : app.profile));
+    if (!el.ok && el.why.startsWith('at Sev-1 capacity')) tags.push('<span class="tag cap">At Sev-1 Capacity</span>');
+    if (!el.ok && el.why.startsWith('high backlog')) tags.push(`<span class="tag cap" title="${esc(backlogText(L[e.id]?.backlog))}">High Backlog</span>`);
   }
   if (e.id === app.nextUp) tags.push('<span class="tag next">Next Up</span>');
   const cr = app.profile.state.credits?.[e.id];
@@ -458,9 +456,10 @@ function renderRoster(flashId = null) {
       <td>${esc([e.region, e.shift].filter(Boolean).join(' / '))}</td>
       <td><select data-act="role"><option value="primary" ${tierOf(e) === 'primary' ? 'selected' : ''}>Primary</option><option value="backup" ${tierOf(e) === 'backup' ? 'selected' : ''}>Backup</option></select></td>
       <td><input data-act="cap" type="number" min="1" max="50" style="width:64px" value="${esc(e.capOverride ?? '')}" placeholder="${esc(S().capDefault)}"></td>
+      <td><input data-act="backlog" type="number" min="1" max="200" style="width:64px" value="${esc(e.backlogOverride ?? '')}" placeholder="${esc(backlogOf(null, S().backlogDefault))}"></td>
       <td>${statusTags(e)}</td>
       <td class="act-cell">${e.removed ? '<button class="ghost" data-act="restore">Add Back</button>' : '<button class="ghost danger" data-act="remove">Remove</button>'}</td>
-    </tr>`).join('') || '<tr><td colspan="9" class="muted">Roster is empty. Add managers\' engineers or import a sheet.</td></tr>';
+    </tr>`).join('') || '<tr><td colspan="10" class="muted">Roster is empty. Add managers\' engineers or import a sheet.</td></tr>';
   if (flashId) {
     const tr = [...$('rosterRows').rows].find((x) => x.dataset.id === flashId);
     if (tr) { tr.classList.add('flash'); tr.scrollIntoView({ block: 'nearest' }); }
@@ -491,6 +490,7 @@ async function renderSetup() {
   renderGeoFilter();
   guard(async () => { if (!app.regions.length) { await loadRegions(); renderGeoFilter(); } }, 'GEO');
   $('capDefault').value = S().capDefault;
+  $('backlogDefault').value = backlogOf(null, S().backlogDefault);
   renderPlanFilter();
   renderRoster();
   await Promise.all([
@@ -569,9 +569,14 @@ function bindRemoveDialog() {
     if (!list.length) { dlg.close(); return; }
     $('removeOk').disabled = true;
     guard(async () => {
+      // High Backlog: the log records each engineer's live backlog (all open cases, any severity) by Status.
+      const backlog = r === 'High Backlog' ? await data.fetchBacklog([...ids]) : null;
       const removed = { reason, by: actor(), at: new Date().toISOString() };
       await setRemoved(ids, removed);
-      for (const e of list) await logRoster('remove', e, list.length > 1 ? `${reason} (bulk ×${list.length})` : reason);
+      for (const e of list) {
+        const detail = list.length > 1 ? `${reason} (bulk ×${list.length})` : reason;
+        await logRoster('remove', e, backlog ? `${detail} · Backlog: ${backlogText(backlog[e.id])}` : detail);
+      }
       for (const id of ids) app.sel?.delete(id);
       dlg.close();
       renderRoster();
@@ -624,6 +629,7 @@ async function addEntries(candidates, source, replace = false) {
     else keep.push(c);
   }
   const roster = replace ? [] : [...S().roster];
+  const fresh = !roster.length;
   const have = new Set(roster.map((e) => e.id));
   let added = 0;
   for (const c of keep) {
@@ -633,7 +639,8 @@ async function addEntries(candidates, source, replace = false) {
     added++;
     await logDraft('add', c, source);
   }
-  S().roster = normalizeOrder(roster);
+  // A new roster (empty before, or replaced) starts sorted by shift; additions to an existing one go to the end.
+  S().roster = fresh ? sortByShift(roster, shiftTable(S().shifts)) : normalizeOrder(roster);
   const exIds = new Set(excluded.map((x) => x.id));
   S().excluded = [...(replace ? [] : (S().excluded || []).filter((x) => !exIds.has(x.id) && !have.has(x.id))), ...excluded];
   await saveDraft();
@@ -861,6 +868,14 @@ function bindSetup() {
     renderRoster();
     toast('Roster sorted A–Z. Save To Web to share it.', 'ok');
   };
+  $('sortShift').onclick = async () => {
+    if (!S().roster.length) return toast('The roster is empty.');
+    if (!confirm('Re-sort the roster by shift?\n\nPrimaries, then Backups; inside each, by shift start time (earliest first, e.g. AMER-EST before AMER-PST), then A–Z. No shift goes last. The rotation continues after whoever got the last case. Goes to the draft until Save To Web.')) return;
+    S().roster = sortByShift(S().roster, shiftTable(S().shifts));
+    await logDraft('sort', null, 'roster sorted by shift');
+    renderRoster();
+    toast('Roster sorted by shift. Save To Web to share it.', 'ok');
+  };
   $('openImport').onclick = () => { $('sheetResult').innerHTML = ''; $('importDlg').showModal(); };
   $('importClose').onclick = () => $('importDlg').close();
   $('importDlg').addEventListener('click', (ev) => { if (ev.target === $('importDlg')) $('importDlg').close(); });
@@ -900,6 +915,13 @@ function bindSetup() {
     const v = Math.max(1, Math.round(Number($('capDefault').value) || 1));
     S().capDefault = v;
     $('capDefault').value = v;
+    await saveDraft();
+    renderRoster();
+  };
+  $('backlogDefault').onchange = async () => {
+    const v = Math.max(1, Math.round(Number($('backlogDefault').value) || BACKLOG_DEFAULT));
+    S().backlogDefault = v;
+    $('backlogDefault').value = v;
     await saveDraft();
     renderRoster();
   };
@@ -1022,6 +1044,14 @@ function bindSetup() {
         if (x) x.capOverride = cap;
       });
       await logDraft('cap', e, cap ?? 'default');
+    } else if (act === 'backlog') {
+      const v = Math.round(Number(ev.target.value));
+      const max = v > 0 ? v : undefined;
+      await editDraft((prof) => {
+        const x = prof.roster.find((y) => y.id === id);
+        if (x) x.backlogOverride = max;
+      });
+      await logDraft('backlog', e, max ?? 'default');
     }
     renderRoster(act === 'role' ? id : null);
   });
@@ -1053,6 +1083,7 @@ function ctx() {
     roster: p.roster,
     load: app.board.load,
     capDefault: p.capDefault,
+    backlogDefault: p.backlogDefault,
     rotation: p.state.rotation,
     credits: p.state.credits,
     daily: p.state.daily,
@@ -1063,6 +1094,8 @@ function ctx() {
 }
 
 // Shift gate for the Board: evaluated at render time, so the 5-minute refresh keeps it current.
+const limits = (p = app.profile) => ({ cap: p.capDefault, backlog: p.backlogDefault });
+
 function shiftOpts(p = app.profile) {
   return { now: new Date(), shifts: shiftTable(p.shifts), cutoffMin: p.cutoffMin ?? CUTOFF_DEFAULT };
 }
@@ -1270,8 +1303,10 @@ function eligibleOptions(exceptId) {
     .map((e) => {
       const l = app.board.load[e.id]?.active ?? 0;
       const full = l >= capOf(e, p.capDefault);
+      const bl = app.board.load[e.id]?.backlog?.total;
+      const high = bl != null && bl > backlogOf(e, p.backlogDefault);
       const sb = shiftBlock(e, shiftOpts(p));
-      return `<option value="${esc(e.id)}">${esc(e.name)} (${l}/${capOf(e, p.capDefault)})${full ? ' — full' : ''}${sb ? ` — ${sb.why}` : ''}${tierOf(e) === 'backup' ? ' · backup' : ''}</option>`;
+      return `<option value="${esc(e.id)}">${esc(e.name)} (${l}/${capOf(e, p.capDefault)})${full ? ' — full' : ''}${high ? ' — high backlog' : ''}${sb ? ` — ${sb.why}` : ''}${tierOf(e) === 'backup' ? ' · backup' : ''}</option>`;
     }).join('');
 }
 
@@ -1526,7 +1561,7 @@ function renderLoad() {
   if (Array.isArray(b.today)) for (const x of b.today) (todayBy[x.userId] ||= { new: 0, returning: 0 })[x.kind] += 1;
   const local = p.state.daily?.date === today() ? p.state.daily.counts : {};
   const so = shiftOpts(p);
-  const rows = p.roster.map((e) => ({ e, el: eligibility(e, b.load, p.capDefault, so) }))
+  const rows = p.roster.map((e) => ({ e, el: eligibility(e, b.load, limits(p), so) }))
     .filter((r) => app.loadView !== 'available' || r.el.ok);
   const avail = rows.filter((r) => r.el.ok).length;
   $('loadMeta').textContent = `${avail}/${p.roster.length} Available`;
@@ -1549,7 +1584,7 @@ function renderLoad() {
         <span class="eng-num">${l.active}/${cap}</span>
       </div>
       <div class="meter ${lvl}"><i style="width:${pct}%"></i></div>
-      <div class="eng-meta"><span>Last 12 h: ${t.new} New · ${t.returning} Returning</span><span>${l.total || 0} Open</span></div>
+      <div class="eng-meta"><span>Last 12 h: ${t.new} New · ${t.returning} Returning</span><span>${l.total || 0} Open${l.backlog ? ` · <span title="${esc(backlogText(l.backlog))}">Backlog ${l.backlog.total}/${backlogOf(e, p.backlogDefault)}</span>` : ''}</span></div>
       ${tags.includes('Eligible') ? '' : `<div class="eng-tags">${tags}</div>`}
       ${status ? `<div class="eng-status">${status}</div>` : ''}
     </li>`;
@@ -1579,7 +1614,7 @@ async function doAssign(c, userId, go, other) {
   const isSuggested = userId === live.userId;
   const isRotationPick = userId === live.rotation?.id;
   if (!isSuggested && !isRotationPick) {
-    const el = eligibility(e, app.board.load, p.capDefault, shiftOpts(p));
+    const el = eligibility(e, app.board.load, limits(p), shiftOpts(p));
     const warn = el.ok ? '' : `\n\nWarning: ${e.name} is ${el.why}.`;
     const geoNote = c._other ? `\n${c.CaseNumber} is outside your selected GEO (GEO: ${caseGeoLabel(c)}).` : '';
     if (!confirm(`Assign ${c.CaseNumber} to ${e.name} out of turn?${geoNote}\nThey get +1 and will be skipped once in rotation.${warn}`)) { other.value = ''; return; }
@@ -1597,10 +1632,12 @@ async function doAssign(c, userId, go, other) {
     claimed = true;
     await reloadProfile();
     live = c._other ? outside(decide(c, ctx())) : decide(c, ctx());
-    const el = eligibility(e, app.board.load, p.capDefault);
-    const cap = el.ok || isSuggested || isRotationPick ? capOf(e, p.capDefault) : null;
+    const el = eligibility(e, app.board.load, limits(p));
+    const checked = el.ok || isSuggested || isRotationPick;
+    const cap = checked ? capOf(e, p.capDefault) : null;
+    const backlog = checked ? backlogOf(e, p.backlogDefault) : null;
     const held = c.Owner?.Type && c.Owner.Type !== 'Queue' ? c.OwnerId : null;
-    await data.assignCase({ caseId: c.Id, userId, cap, expectOwner: held });
+    await data.assignCase({ caseId: c.Id, userId, cap, backlog, expectOwner: held });
     // Commit against the latest shared state: if another manager assigned in between, the
     // decision is recomputed on their rotation so the pointer never moves backwards.
     let rule;
@@ -1624,6 +1661,7 @@ async function doAssign(c, userId, go, other) {
     slot.active += 1;
     slot.total += 1;
     slot.byStatus[c.Status] = (slot.byStatus[c.Status] || 0) + 1;
+    if (slot.backlog) { slot.backlog.total += 1; slot.backlog.byStatus[c.Status] = (slot.backlog.byStatus[c.Status] || 0) + 1; }
     app.board.done.set(c.Id, { name: e.name, rule });
     (app.board.today ||= []).unshift?.({
       caseId: c.Id, caseNumber: c.CaseNumber, subject: c.Subject, account: c.Account?.Name, pt: c.CaseRoutingTaxonomy_Name__c,

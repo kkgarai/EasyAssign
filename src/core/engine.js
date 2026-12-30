@@ -1,9 +1,11 @@
 import { shiftBlock, shiftWindow } from './shifts.js';
+import { startOfDay } from './days.js';
 // Pure assignment logic. No chrome / network access, so it can be unit tested in Node.
 //
 // Roster entry: { id, name, role: 'primary'|'backup', removed: null|{reason,by,at},
-//                 inactive?: bool, frozen?: bool, capOverride?: number }
-// Load:         { [userId]: { active, total, byStatus: { [status]: n } } }
+//                 inactive?: bool, frozen?: bool, capOverride?: number, backlogOverride?: number }
+// Load:         { [userId]: { active, total, byStatus: { [status]: n },
+//                              backlog?: { total, byStatus } (all open cases, any severity) } }
 // State:        { rotation: { primary: ptr|null, all: ptr|null }, credits: { [userId]: n },
 //                 daily: { date, counts: { [userId]: n }, got: { [userId]: n New cases today } },
 //                 track: { [caseId]: { u: userId, c: 1|0 (skip credit given), n: 1|0 (New case),
@@ -14,9 +16,38 @@ export const NON_CAPACITY_STATUSES = new Set(['Solution Provided']);
 
 export const tierOf = (e) => (e?.role === 'backup' ? 'backup' : 'primary');
 
+export const BACKLOG_DEFAULT = 15;
+
 export function capOf(e, capDefault) {
   const o = Number(e?.capOverride);
   return Number.isFinite(o) && o > 0 ? o : capDefault;
+}
+
+export function backlogOf(e, backlogDefault = BACKLOG_DEFAULT) {
+  const o = Number(e?.backlogOverride);
+  return Number.isFinite(o) && o > 0 ? o : (Number(backlogDefault) > 0 ? Number(backlogDefault) : BACKLOG_DEFAULT);
+}
+
+// limits: the Sev-1 cap as a number, or { cap, backlog } (backlog = Max Backlog default).
+const limitsOf = (l) => (l && typeof l === 'object' ? l : { cap: l, backlog: BACKLOG_DEFAULT });
+
+// Adds all-severity open counts (rows: OwnerId, Status, c) to load[id].backlog.
+export function addBacklog(load, rows, userIds = []) {
+  for (const id of userIds) (load[id] ||= { active: 0, total: 0, byStatus: {} }).backlog ||= { total: 0, byStatus: {} };
+  for (const r of rows) {
+    const n = Number(r.c ?? r.expr0 ?? 0);
+    const slot = (load[r.OwnerId] ||= { active: 0, total: 0, byStatus: {} });
+    const b = (slot.backlog ||= { total: 0, byStatus: {} });
+    b.byStatus[r.Status] = (b.byStatus[r.Status] || 0) + n;
+    b.total += n;
+  }
+  return load;
+}
+
+// "Total 15 · Working 5 · Need More Info 3 · …", largest first.
+export function backlogText(b) {
+  const parts = Object.entries(b?.byStatus || {}).sort((x, y) => y[1] - x[1]).map(([s, n]) => `${s} ${n}`);
+  return [`Total ${b?.total ?? 0}`, ...parts].join(' · ');
 }
 
 export function buildLoad(groupRows, userIds = []) {
@@ -34,7 +65,7 @@ export function buildLoad(groupRows, userIds = []) {
 }
 
 // opts (optional): { now, shifts, cutoffMin } adds the shift gate (off shift / ending within cut-off).
-export function eligibility(e, load, capDefault, opts = null) {
+export function eligibility(e, load, limits, opts = null) {
   if (!e) return { ok: false, why: 'not on roster' };
   if (e.removed) return { ok: false, why: `removed (${e.removed.reason || 'no reason'})` };
   if (e.inactive) return { ok: false, why: 'inactive' };
@@ -42,8 +73,12 @@ export function eligibility(e, load, capDefault, opts = null) {
   if (e.manager) return { ok: false, why: 'manager' };
   if (e.swarmLead) return { ok: false, why: 'swarm lead' };
   const active = load[e.id]?.active ?? 0;
-  const cap = capOf(e, capDefault);
-  if (active >= cap) return { ok: false, why: `at capacity (${active}/${cap})` };
+  const lim = limitsOf(limits);
+  const cap = capOf(e, lim.cap);
+  if (active >= cap) return { ok: false, why: `at Sev-1 capacity (${active}/${cap})` };
+  const bl = load[e.id]?.backlog?.total;
+  const max = backlogOf(e, lim.backlog);
+  if (bl != null && bl > max) return { ok: false, why: `high backlog (${bl}/${max})` };
   const sb = shiftBlock(e, opts);
   if (sb) return { ok: false, why: sb.why, shift: sb.code };
   return { ok: true };
@@ -58,6 +93,25 @@ export function normalizeOrder(roster) {
 export function sortByName(roster) {
   const by = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), undefined, { sensitivity: 'base' });
   return [...roster.filter((e) => tierOf(e) === 'primary').sort(by), ...roster.filter((e) => tierOf(e) === 'backup').sort(by)];
+}
+
+// Primaries then Backups; inside each, by shift start (UTC, same calendar day, so APAC-ANZ comes
+// first and AMER-PST last), then A–Z. No or unknown shift goes last.
+export function sortByShift(roster, table, at = Date.now()) {
+  const ymd = new Date(at).toISOString().slice(0, 10);
+  const startUtc = (e) => {
+    const s = table?.[e.shift];
+    const m = /^(\d{1,2}):(\d{2})$/.exec(String(s?.start || ''));
+    return s && m ? startOfDay(ymd, s.tz) + (Number(m[1]) * 60 + Number(m[2])) * 60000 : Infinity;
+  };
+  const nm = (e) => String(e.name || '');
+  const key = (a, b) => {
+    const x = startUtc(a);
+    const y = startUtc(b);
+    if (x !== y) return x === Infinity ? 1 : y === Infinity ? -1 : x - y;
+    return String(a.shift || '').localeCompare(String(b.shift || '')) || nm(a).localeCompare(nm(b), undefined, { sensitivity: 'base' });
+  };
+  return [...roster.filter((e) => tierOf(e) === 'primary').sort(key), ...roster.filter((e) => tierOf(e) === 'backup').sort(key)];
 }
 
 export const tierIds = (roster, tier) => roster.filter((e) => tierOf(e) === tier).map((e) => e.id);
@@ -95,7 +149,7 @@ export function pickFromTier(ids, ptr, credits, isOk) {
 
 const okFn = (ctx) => {
   const byId = rosterMap(ctx.roster);
-  return (id) => eligibility(byId.get(id), ctx.load, ctx.capDefault, ctx.shiftOpts).ok;
+  return (id) => eligibility(byId.get(id), ctx.load, { cap: ctx.capDefault, backlog: ctx.backlogDefault }, ctx.shiftOpts).ok;
 };
 
 // Backups stay out until every Primary is covered today: got a New case, or is unavailable.
@@ -214,7 +268,7 @@ export function sortCases(cases, ctx = {}) {
 export function decide(c, ctx) {
   const byId = rosterMap(ctx.roster);
   const rotation = pickRotation(ctx);
-  const okOf = (id) => eligibility(byId.get(id), ctx.load, ctx.capDefault, ctx.shiftOpts);
+  const okOf = (id) => eligibility(byId.get(id), ctx.load, { cap: ctx.capDefault, backlog: ctx.backlogDefault }, ctx.shiftOpts);
   const nm = (id) => byId.get(id)?.name || id;
   const held = (x) => `${nm(x.id)} (${x.why}, ${x.day})`;
   let prefix = '';
@@ -375,6 +429,7 @@ export function simulate(cases, ctx, today) {
     const slot = (load[d.userId] ||= { active: 0, total: 0, byStatus: {} });
     slot.active += 1;
     slot.total += 1;
+    if (slot.backlog) slot.backlog.total += 1;
   }
   return out;
 }

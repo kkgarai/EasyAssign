@@ -10,6 +10,7 @@ const DEFAULT_PROFILE = () => ({
   taxonomyIds: [],
   geo: 'AMER',
   capDefault: 3,
+  backlogDefault: 15,
   state: { rotation: { primary: null, all: null }, credits: {}, daily: { date: '', counts: {}, got: {} }, track: {} },
 });
 

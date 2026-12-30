@@ -1,7 +1,7 @@
 // OrgCS reads/writes used by Easy Assign.
 import { queryAll, patch, idList, chunk, soqlStr, sameId, SfError, describe } from './sf.js';
 import { isJpUser, OUT_OF_SCOPE } from './geo.js';
-import { buildLoad } from './engine.js';
+import { buildLoad, addBacklog } from './engine.js';
 
 export const SEV1 = 'Level 1 - Critical';
 const USER_FIELDS = 'Id, Name, Email, ManagerId, Manager.Name, IsActive, IsManager__c, Title, Support_Region__c, Engineer_Shift__c, TimeZoneSidKey';
@@ -201,7 +201,20 @@ export async function fetchLoad(userIds) {
   const rows = await inChunks(userIds, (ids) =>
     `SELECT OwnerId, Status, COUNT(Id) c FROM Case WHERE IsClosed = false AND Severity_Level__c = ${soqlStr(SEV1)} AND OwnerId IN (${ids}) GROUP BY OwnerId, Status`,
   );
-  return buildLoad(rows, userIds);
+  return addBacklog(buildLoad(rows, userIds), await fetchBacklogRows(userIds), userIds);
+}
+
+// Every open case each user owns, any severity, by Status.
+function fetchBacklogRows(userIds) {
+  return inChunks(userIds, (ids) =>
+    `SELECT OwnerId, Status, COUNT(Id) c FROM Case WHERE IsClosed = false AND OwnerId IN (${ids}) GROUP BY OwnerId, Status`,
+  );
+}
+
+export async function fetchBacklog(userIds) {
+  if (!userIds.length) return {};
+  const load = addBacklog({}, await fetchBacklogRows(userIds), userIds);
+  return Object.fromEntries(Object.entries(load).map(([id, l]) => [id, l.backlog]));
 }
 
 async function readCase(caseId) {
@@ -213,7 +226,7 @@ async function readCase(caseId) {
 // Re-checks the case and engineer, writes OwnerId, then re-reads to confirm.
 // expectOwner: a reopened case owned by a person off the roster may be reassigned, but only while that
 // person still owns it (as shown at the last refresh).
-export async function assignCase({ caseId, userId, cap, expectOwner = null }) {
+export async function assignCase({ caseId, userId, cap, backlog = null, expectOwner = null }) {
   const before = await readCase(caseId);
   if (before.IsClosed) throw new SfError('STALE', `Case ${before.CaseNumber} is closed.`);
   if (before.Owner?.Type !== 'Queue' && !(expectOwner && sameId(before.OwnerId, expectOwner))) {
@@ -226,7 +239,8 @@ export async function assignCase({ caseId, userId, cap, expectOwner = null }) {
   if (st.inactive) throw new SfError('INELIGIBLE', 'Engineer is inactive.');
   if (st.frozen) throw new SfError('INELIGIBLE', 'Engineer is frozen.');
   const load = (await fetchLoad([userId]))[userId];
-  if (cap != null && load.active >= cap) throw new SfError('AT_CAPACITY', `Engineer is at capacity (${load.active}/${cap}).`);
+  if (cap != null && load.active >= cap) throw new SfError('AT_CAPACITY', `Engineer is at Sev-1 capacity (${load.active}/${cap}).`);
+  if (backlog != null && load.backlog.total > backlog) throw new SfError('HIGH_BACKLOG', `Engineer has a high backlog (${load.backlog.total}/${backlog}).`);
 
   await patch('Case', caseId, { OwnerId: userId });
   const after = await readCase(caseId);

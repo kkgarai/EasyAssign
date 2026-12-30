@@ -85,7 +85,7 @@ test('GHO owner at capacity or not on roster falls back to rotation', () => {
   const full = decide({ Id: 'g', GHO__c: true }, base(roster, { history, load: { '005b': { active: 3 } } }));
   assert.equal(full.rule, 'rotation');
   assert.equal(full.userId, '005a');
-  assert.match(full.reason, /at capacity/);
+  assert.match(full.reason, /at Sev-1 capacity/);
   assert.equal(full.kind, 'new');
   const off = decide({ Id: 'h', GHO__c: true }, base(roster, { history }));
   assert.equal(off.userId, '005a');
@@ -466,4 +466,16 @@ test('sortByName: Primaries A–Z then Backups A–Z', async () => {
   const { sortByName } = await import('../src/core/engine.js');
   const r = [E('c'), E('b', 'backup'), E('a'), E('d', 'backup'), { ...E('e'), name: 'aa' }];
   assert.deepEqual(sortByName(r).map((e) => e.id), ['a', 'e', 'c', 'b', 'd']);
+});
+
+test('high backlog skips like Sev-1 capacity; override wins', async () => {
+  const { eligibility, addBacklog, backlogText, sortByShift } = await import('../src/core/engine.js');
+  const load = addBacklog({ a: { active: 1, total: 1, byStatus: {} } }, [{ OwnerId: 'a', Status: 'Working', c: 10 }, { OwnerId: 'a', Status: 'Need More Info', c: 6 }], ['a']);
+  assert.equal(eligibility(E('a'), load, { cap: 3, backlog: 15 }).why, 'high backlog (16/15)');
+  assert.equal(eligibility(E('a', 'primary', { backlogOverride: 20 }), load, { cap: 3, backlog: 15 }).ok, true);
+  assert.match(eligibility(E('a'), { a: { active: 3 } }, 3).why, /^at Sev-1 capacity/);
+  assert.equal(backlogText(load.a.backlog), 'Total 16 · Working 10 · Need More Info 6');
+  const { shiftTable } = await import('../src/core/shifts.js');
+  const r = sortByShift([E('z', 'primary', { shift: 'PST' }), E('b', 'backup', { shift: 'EST' }), E('y', 'primary', { shift: 'EST' }), E('x', 'primary'), E('w', 'primary', { shift: 'EST' }), E('v', 'primary', { shift: 'APAC-ANZ' })], shiftTable(), Date.parse('2026-12-30T12:00:00Z'));
+  assert.deepEqual(r.map((e) => e.id), ['v', 'w', 'y', 'z', 'x', 'b']);
 });
