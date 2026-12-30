@@ -4,12 +4,54 @@ Created by **Kiran Kumar Garai** (kgarai@salesforce.com).
 
 A Chrome extension that helps a manager assign Severity 1 cases in OrgCS. It suggests an engineer for each case, using a round robin that is aware of GHO handovers. The manager reviews the suggestion and clicks **Assign**. Nothing is assigned automatically.
 
-## Install (unpacked)
+## Links
 
-1. Open `chrome://extensions` and turn on **Developer mode**.
-2. Click **Load unpacked** and select this folder (`~/Desktop/Easy Assign`).
-3. Log in to OrgCS (`https://orgcs.my.salesforce.com`) in the same Chrome profile.
-4. Click the Easy Assign toolbar icon. The app opens in its own tab.
+- **Help & FAQ** (Slack canvas): https://salesforce.enterprise.slack.com/docs/T01G0063H29/F0D0UB4BKJ9
+- **Feedback / report an error**: https://docs.google.com/forms/d/e/1FAIpQLSfAOi7rS5TL9cQ8FE6jDhbNsqQ_Iesd6o6GhCByLALyYp43qA/viewform
+- Both links are also in the app header (**Help & FAQ**, **Feedback**).
+
+## Install
+
+You need Google Chrome, an OrgCS login (`https://orgcs.my.salesforce.com`) and your @salesforce.com Google account, all in the same Chrome profile.
+
+### 1. Download
+
+- Go to the [Releases page](https://github.com/kkgarai/EasyAssign/releases), open the latest release and download `Easy-Assign-vX.Y.Z.zip` under **Assets**.
+- Or, on the repo home page, click **Code → Download ZIP**.
+
+### 2. Unzip to a permanent folder
+
+- Double-click the zip (macOS) or right-click → **Extract All** (Windows).
+- Move the unzipped folder somewhere it will stay, for example `Documents/Easy Assign`. Chrome loads the extension from this folder every time, so do not delete, rename or move it later.
+- Open the folder and check that `manifest.json` is directly inside it. If you see another folder inside instead, use that inner folder in the next step.
+
+### 3. Load it in Chrome
+
+1. Open a new tab and go to `chrome://extensions`.
+2. Turn on **Developer mode** (switch at the top right).
+3. Click **Load unpacked** (top left) and select the folder from step 2.
+4. The **Easy Assign** card appears. If it shows **Errors**, check that you picked the folder that contains `manifest.json`.
+5. Click the puzzle-piece icon in the Chrome toolbar and pin **Easy Assign**.
+
+### 4. First run
+
+1. Log in to OrgCS in the same Chrome profile.
+2. Make sure your @salesforce.com Google account is signed in to Chrome or Google in the same profile (the shared sheet needs it).
+3. Click the Easy Assign toolbar icon. The app opens in its own tab.
+4. The header shows **✓ Your Name** when OrgCS works. A red **Sign In To OrgCS** means log in to OrgCS and click it again.
+5. Pick your team's profile in **Profile**, or set one up in the **Setup** tab (see below).
+
+### Update to a new version
+
+1. Download and unzip the new release.
+2. Replace the contents of your existing Easy Assign folder with the new files (same folder path).
+3. In `chrome://extensions`, click the reload icon (↻) on the Easy Assign card, then reopen the app tab.
+
+Profiles, rosters, rotation and the log live in the shared Google Sheet, so updating loses nothing.
+
+### Uninstall
+
+`chrome://extensions` → Easy Assign → **Remove**, then delete the folder.
 
 The extension reads your existing OrgCS session cookie and calls the Salesforce REST API with it. There is no separate login. If the session expires, log in to OrgCS again and click **Refresh**.
 

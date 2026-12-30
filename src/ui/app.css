@@ -161,6 +161,8 @@ tbody tr:has(.tag.new) td:first-child { box-shadow: inset 4px 0 0 var(--new); }
 .pane-body { flex: 1; min-height: 0; overflow: auto; }
 @media (max-width: 1200px) { .hide-narrow { display: none; } }
 .theme-btn { min-width: 92px; }
+.hdr-link { font-size: 13px; font-weight: 600; color: var(--header-text); text-decoration: none; padding: 5px 11px; border-radius: 6px; border: 1px solid color-mix(in srgb, var(--header-text) 30%, transparent); white-space: nowrap; }
+.hdr-link:hover { background: color-mix(in srgb, var(--header-text) 12%, transparent); }
 .cases, .load { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
 .cases { overflow: auto; }
 .cases table { table-layout: fixed; }
