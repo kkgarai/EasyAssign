@@ -1,4 +1,4 @@
-import { setInstance, userInfo, recordUrl, describe } from '../core/sf.js';
+import { setInstance, userInfo, recordUrl, describe, queryAll, idList } from '../core/sf.js';
 import * as data from '../core/data.js';
 import { postAssignChatter } from '../core/chatter.js';
 import * as store from '../core/store.js';
@@ -1694,13 +1694,34 @@ async function doAssign(c, userId, go, other) {
 }
 
 // Plain-language reason for a failed Assign: { title, what, field, fix, short, raw }.
-let caseLabels = null;
-async function fieldLabels(names) {
-  if (!names.length) return [];
+let caseFields = null;
+// Lookup fields to fix, as "Label (API name): current value". Uses the fields OrgCS named; if it named
+// none, every lookup field on Case that has a lookup filter and a value on this case.
+async function lookupFieldsToFix(caseId, named) {
   try {
-    caseLabels ||= Object.fromEntries(((await describe('Case')).fields || []).map((f) => [f.name, f.label]));
-  } catch { caseLabels = {}; }
-  return names.map((n) => (caseLabels[n] ? `${caseLabels[n]} (${n})` : n));
+    caseFields ||= (await describe('Case')).fields || [];
+  } catch { caseFields = []; }
+  const byName = new Map(caseFields.map((f) => [f.name, f]));
+  const list = named.length ? named.map((n) => byName.get(n) || { name: n, label: n })
+    : caseFields.filter((f) => f.type === 'reference' && f.filteredLookupInfo && f.name !== 'OwnerId');
+  if (!list.length) return [];
+  const rel = (f) => (f.relationshipName ? `${f.relationshipName}.Name` : null);
+  let rec = {};
+  const cols = (withNames) => [...new Set(list.flatMap((f) => [f.name, withNames && rel(f)].filter(Boolean)))].join(', ');
+  try {
+    [rec] = await queryAll(`SELECT ${cols(true)} FROM Case WHERE Id IN (${idList([caseId])})`);
+  } catch {
+    try { [rec] = await queryAll(`SELECT ${cols(false)} FROM Case WHERE Id IN (${idList([caseId])})`); } catch { rec = {}; }
+  }
+  rec ||= {};
+  return list
+    .filter((f) => named.length || rec[f.name])
+    .map((f) => {
+      const id = rec[f.name];
+      const nm = f.relationshipName ? rec[f.relationshipName]?.Name : '';
+      const val = id ? ` — current value: ${nm ? `${nm} (${id})` : id}` : '';
+      return `${f.label || f.name} (${f.name})${val}`;
+    });
 }
 
 async function explainAssignError(err, c, e) {
@@ -1708,14 +1729,17 @@ async function explainAssignError(err, c, e) {
   const who = e?.name || 'the engineer';
   const base = { raw, field: '' };
   if (err.code === 'LOOKUP_FILTER') {
-    const fields = await fieldLabels([...new Set((err.details || []).flatMap((d) => d.fields || []))]);
+    const named = [...new Set((err.details || []).flatMap((d) => d.fields || []))];
+    const fields = await lookupFieldsToFix(c.Id, named);
     return {
       ...base,
       title: `OrgCS Blocked The Owner Change On ${c.CaseNumber}`,
       what: `The case was NOT assigned to ${who}. OrgCS re-checks every lookup field on the case when it is saved, and one of them holds a value its lookup filter no longer allows. Easy Assign changes only the owner, so it cannot get past this.`,
-      field: fields.length ? `Field to fix: ${fields.join(', ')}` : 'OrgCS did not say which field. Check the lookup fields on the case, for example Reporting Taxonomy or Success Program.',
+      field: !fields.length ? 'OrgCS did not say which field, and no filtered lookup field on this case has a value. Check the lookup fields on the case in OrgCS.'
+        : named.length ? `Field to fix:\n${fields.join('\n')}`
+        : `OrgCS did not name the field. One of these lookup fields (they have lookup filters) is the likely cause:\n${fields.join('\n')}`,
       fix: 'Open the case in OrgCS, pick a valid value for that field and save the case, then click Assign again.',
-      short: `Not assigned: a lookup field on the case fails its OrgCS filter${fields.length ? ` (${fields.join(', ')})` : ''}. Fix it in OrgCS, then Assign again.`,
+      short: `Not assigned: a lookup field on the case fails its OrgCS filter${fields.length ? ` (${fields.map((x) => x.split(' — ')[0]).join(', ')})` : ''}. Fix it in OrgCS, then Assign again.`,
     };
   }
   const known = {
