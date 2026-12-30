@@ -3,7 +3,7 @@ import * as data from '../core/data.js';
 import { postAssignChatter } from '../core/chatter.js';
 import * as store from '../core/store.js';
 import { regionsOf, homeGeo, regionLabel, BLANK, GEO_MAP, OUT_OF_SCOPE, caseInScope, scopeWhy, caseGeoLabel, isJpCase, isReopenFresh, FRESH_MS } from '../core/geo.js';
-import { simulate, decide, commit, normalizeOrder, sortByName, sortByShift, eligibility, capOf, backlogOf, backlogText, BACKLOG_DEFAULT, tierOf, ensureDaily, sortCases, caseKind as kindOf, rosterMap, handoverOwner, absorbExternal, reconcileTracked, TRACK_MS, backupGate } from '../core/engine.js';
+import { simulate, decide, commit, normalizeOrder, sortByName, sortByShift, eligibility, capOf, backlogOf, backlogText, sev1Text, BACKLOG_DEFAULT, tierOf, ensureDaily, sortCases, caseKind as kindOf, rosterMap, handoverOwner, absorbExternal, reconcileTracked, TRACK_MS, backupGate } from '../core/engine.js';
 import { referenceWindow } from '../core/days.js';
 import { shiftTable, shiftState, shiftBlock, fmtMins, CUTOFF_DEFAULT, SHIFT_DEFAULTS } from '../core/shifts.js';
 import { rosterRowsFromCsv, googleSheetCsvUrl, toCsv } from '../core/csv.js';
@@ -224,7 +224,8 @@ async function saveToWeb() {
     if (attempt === 0 && v !== d.base && !confirm(`${latest._meta.by || 'Someone'} saved this profile at ${fmtTime(latest._meta.at)} after you started editing.\n\nSave To Web replaces Scope, Managers and Roster with your version. Rotation, skip credits and today's counts from the web are kept.\n\nContinue?`)) return;
     const next = { ...latest, state: latest.state };
     for (const k of SETUP_KEYS) next[k] = structuredClone(d.profile[k]);
-    if (d.resetRotation) next.state = { ...latest.state, rotation: { primary: null, all: null }, credits: {}, track: {} };
+    // Reset moves only the pointer back to the top; skip credits, tracked cases and today's counts stay.
+    if (d.resetRotation) next.state = { ...latest.state, rotation: { primary: null, all: null } };
     next.roster = normalizeOrder(next.roster || []);
     try {
       meta = await store.saveProfile(app.profileName, next);
@@ -430,8 +431,9 @@ function statusTags(e, load) {
   const L = load || app.board?.load;
   if (L) {
     const el = eligibility(e, L, limits(load ? P : app.profile));
-    if (!el.ok && el.why.startsWith('at Sev-1 capacity')) tags.push('<span class="tag cap">At Sev-1 Capacity</span>');
-    if (!el.ok && el.why.startsWith('high backlog')) tags.push(`<span class="tag cap" title="${esc(backlogText(L[e.id]?.backlog))}">High Backlog</span>`);
+    const PP = load ? P : app.profile;
+    if (!el.ok && el.why.startsWith('at Sev-1 capacity')) tags.push(`<span class="tag cap" title="${esc(sev1Text(L[e.id], capOf(e, PP.capDefault)))}">At Sev-1 Capacity</span>`);
+    if (!el.ok && el.why.startsWith('high backlog')) tags.push(`<span class="tag cap" title="${esc(`All open cases (any severity) vs Max Backlog ${backlogOf(e, PP.backlogDefault)}: ${backlogText(L[e.id]?.backlog)}`)}">High Backlog</span>`);
   }
   if (e.id === app.nextUp) tags.push('<span class="tag next">Next Up</span>');
   const cr = app.profile.state.credits?.[e.id];
@@ -969,10 +971,8 @@ function bindSetup() {
     toast(`Status re-checked.${n ? ` Removed ${n} manager(s)/swarm lead(s).` : ''}`, 'ok');
   }, 'Re-check');
   $('resetRotation').onclick = async () => {
-    if (!confirm('Reset round-robin position and skip credits? Next new case goes to the first eligible Primary.')) return;
+    if (!confirm('Reset the round-robin position?\n\nThe next New case goes to the first eligible Primary at the top of the roster. Skips, capacity, shift, backlog and Backup rules still apply as usual; skip credits and today\'s counts are kept. Goes to the draft until Save To Web.')) return;
     S().state.rotation = { primary: null, all: null };
-    S().state.credits = {};
-    S().state.track = {};
     app.draft.resetRotation = true;
     await saveDraft();
     await logDraft('reset-rotation', null);

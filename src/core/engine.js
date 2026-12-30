@@ -44,6 +44,12 @@ export function addBacklog(load, rows, userIds = []) {
   return load;
 }
 
+// Sev-1 load breakdown for hover text: "Active 2 / Cap 2 · Total 3 · Working 2 · Solution Provided 1".
+export function sev1Text(l, cap) {
+  const parts = Object.entries(l?.byStatus || {}).sort((x, y) => y[1] - x[1]).map(([s, n]) => `${s} ${n}`);
+  return [`Open Sev 1s: Active ${l?.active ?? 0} / Cap ${cap} (Solution Provided not counted)`, `Total ${l?.total ?? 0}`, ...parts].join(' · ');
+}
+
 // "Total 15 · Working 5 · Need More Info 3 · …", largest first.
 export function backlogText(b) {
   const parts = Object.entries(b?.byStatus || {}).sort((x, y) => y[1] - x[1]).map(([s, n]) => `${s} ${n}`);

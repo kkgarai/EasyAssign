@@ -479,3 +479,13 @@ test('high backlog skips like Sev-1 capacity; override wins', async () => {
   const r = sortByShift([E('z', 'primary', { shift: 'PST' }), E('b', 'backup', { shift: 'EST' }), E('y', 'primary', { shift: 'EST' }), E('x', 'primary'), E('w', 'primary', { shift: 'EST' }), E('v', 'primary', { shift: 'APAC-ANZ' })], shiftTable(), Date.parse('2026-12-30T12:00:00Z'));
   assert.deepEqual(r.map((e) => e.id), ['v', 'w', 'y', 'z', 'x', 'b']);
 });
+
+test('pointer carries over days; reset (null pointer) starts at top but skip credits still apply', () => {
+  const roster = [E('a'), E('b'), E('c'), E('d')];
+  const yday = base(roster, { rotation: { primary: { id: 'b', index: 1 }, all: { id: 'b', index: 1 } }, daily: { date: '2026-12-23', counts: {} } });
+  assert.equal(pickRotation(yday).id, 'c');
+  const reset = base(roster, { rotation: { primary: null, all: null }, credits: { a: 1 } });
+  const r = pickRotation(reset);
+  assert.equal(r.id, 'b');
+  assert.deepEqual(r.consumed, ['a']);
+});

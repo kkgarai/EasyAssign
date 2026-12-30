@@ -53,7 +53,7 @@ async function call(path, opts = {}) {
   }
   if (!res.ok) {
     const msg = Array.isArray(body)
-      ? body.map((e) => `${e.errorCode}: ${e.message}`).join('; ')
+      ? body.map((e) => `${e.errorCode}: ${e.message}${e.fields?.length ? ` (field: ${e.fields.join(', ')})` : ''}${e.errorCode === 'FIELD_FILTER_VALIDATION_EXCEPTION' ? ` OrgCS blocked the owner change: ${e.fields?.length ? e.fields.join(', ') : 'a lookup field'} on this case fails its lookup filter. Easy Assign changes only the owner, so correct that field on the case in OrgCS (or ask your admin), then click Assign again.` : ''}`).join('; ')
       : String(body || res.statusText).slice(0, 400);
     const code = res.status === 401 ? 'SESSION_EXPIRED'
       : (Array.isArray(body) && body.find((e) => e.errorCode === 'QUERY_TIMEOUT')) ? 'QUERY_TIMEOUT' : 'API';
