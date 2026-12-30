@@ -1,4 +1,4 @@
-import { setInstance, userInfo, recordUrl } from '../core/sf.js';
+import { setInstance, userInfo, recordUrl, describe } from '../core/sf.js';
 import * as data from '../core/data.js';
 import { postAssignChatter } from '../core/chatter.js';
 import * as store from '../core/store.js';
@@ -1682,14 +1682,64 @@ async function doAssign(c, userId, go, other) {
       toast(`${c.CaseNumber} assigned, but the Chatter post failed: ${err.message}`, 'bad');
     }
   } catch (err) {
-    app.board.done.set(c.Id, { error: err.message });
+    const ex = await explainAssignError(err, c, e);
+    app.board.done.set(c.Id, { error: ex.short });
+    showAssignError(ex, c);
     await store.appendLog('assign-failed', { caseId: c.Id, caseNumber: c.CaseNumber, userId, user: e.name, detail: err.message, by: actor(), profile: app.profileName });
-    toast(`${c.CaseNumber}: ${err.message}`, 'bad');
   } finally {
     if (claimed) await store.release(app.profileName, c.Id, userId);
     app.busy = false;
     renderBoard();
   }
+}
+
+// Plain-language reason for a failed Assign: { title, what, field, fix, short, raw }.
+let caseLabels = null;
+async function fieldLabels(names) {
+  if (!names.length) return [];
+  try {
+    caseLabels ||= Object.fromEntries(((await describe('Case')).fields || []).map((f) => [f.name, f.label]));
+  } catch { caseLabels = {}; }
+  return names.map((n) => (caseLabels[n] ? `${caseLabels[n]} (${n})` : n));
+}
+
+async function explainAssignError(err, c, e) {
+  const raw = `${err.code ? `[${err.code}] ` : ''}${err.message || err}`;
+  const who = e?.name || 'the engineer';
+  const base = { raw, field: '' };
+  if (err.code === 'LOOKUP_FILTER') {
+    const fields = await fieldLabels([...new Set((err.details || []).flatMap((d) => d.fields || []))]);
+    return {
+      ...base,
+      title: `OrgCS Blocked The Owner Change On ${c.CaseNumber}`,
+      what: `The case was NOT assigned to ${who}. OrgCS re-checks every lookup field on the case when it is saved, and one of them holds a value its lookup filter no longer allows. Easy Assign changes only the owner, so it cannot get past this.`,
+      field: fields.length ? `Field to fix: ${fields.join(', ')}` : 'OrgCS did not say which field. Check the lookup fields on the case, for example Reporting Taxonomy or Success Program.',
+      fix: 'Open the case in OrgCS, pick a valid value for that field and save the case, then click Assign again.',
+      short: `Not assigned: a lookup field on the case fails its OrgCS filter${fields.length ? ` (${fields.join(', ')})` : ''}. Fix it in OrgCS, then Assign again.`,
+    };
+  }
+  const known = {
+    STALE: ['Case Changed Since The Last Refresh', 'Click Refresh to load the latest cases.'],
+    INELIGIBLE: [`${who} Cannot Take Cases`, 'Pick another engineer, or Re-check Status in Setup.'],
+    AT_CAPACITY: [`${who} Is At Sev-1 Capacity`, 'Pick another engineer, or raise their Sev-1 cap in Setup.'],
+    HIGH_BACKLOG: [`${who} Has A High Backlog`, 'Pick another engineer, or raise their Max Backlog in Setup.'],
+    NOT_APPLIED: ['OrgCS Did Not Keep The New Owner', 'A flow, trigger or Omni changed the owner back. Check the case in OrgCS.'],
+    SESSION_EXPIRED: ['OrgCS Session Expired', 'Log in to OrgCS in this Chrome profile, then click Assign again.'],
+    NO_SESSION: ['Not Signed In To OrgCS', 'Log in to OrgCS in this Chrome profile, then click Assign again.'],
+  }[err.code] || ['OrgCS Rejected The Assignment', 'Read the message above. Fix the case in OrgCS if needed, then click Assign again.'];
+  return { ...base, title: `${known[0]} (${c.CaseNumber})`, what: `The case was NOT assigned. ${err.message || err}`, fix: known[1], short: `Not assigned: ${err.message || err}` };
+}
+
+function showAssignError(ex, c) {
+  $('aeTitle').textContent = ex.title;
+  $('aeWhat').textContent = ex.what;
+  $('aeField').hidden = !ex.field;
+  $('aeField').textContent = ex.field;
+  $('aeFix').textContent = ex.fix;
+  $('aeRaw').textContent = ex.raw;
+  $('aeOpen').href = recordUrl(c.Id);
+  const dlg = $('assignErrDlg');
+  if (!dlg.open) dlg.showModal();
 }
 
 // Header shows the OrgCS user when the browser session works, or a red "Sign In To OrgCS".

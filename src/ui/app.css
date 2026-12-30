@@ -257,6 +257,12 @@ th { border-bottom-color: var(--line-strong); }
 .dlg h3 { margin: 0 0 4px; font-size: 16px; }
 .dlg label { margin: 10px 0; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+.err-dlg { width: min(520px, 94vw); border-top: 4px solid var(--bad); }
+.err-dlg h3 { color: var(--bad); }
+.err-dlg p { margin: 8px 0; line-height: 1.45; }
+.ae-field { padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--bad) 12%, transparent); font-weight: 600; }
+.err-dlg code { display: block; margin-top: 6px; white-space: pre-wrap; word-break: break-word; }
+.hdr-btn { display: inline-block; padding: 5px 11px; border-radius: 6px; border: 1px solid var(--accent); color: var(--accent); text-decoration: none; }
 button.danger-solid { background: var(--bad); border-color: var(--bad); color: #fff; }
 tr.flash td { animation: flash 1.6s ease-out; }
 @keyframes flash { from { background: color-mix(in srgb, var(--accent) 30%, var(--surface)); } to { background: transparent; } }

@@ -43,6 +43,20 @@
     </div>
   </div>
 
+  <dialog id="assignErrDlg" class="dlg err-dlg">
+    <form method="dialog">
+      <h3 id="aeTitle">Could Not Assign</h3>
+      <p id="aeWhat"></p>
+      <p id="aeField" class="ae-field" hidden></p>
+      <p class="small"><b>What to do:</b> <span id="aeFix"></span></p>
+      <details class="small muted"><summary>Technical details</summary><code id="aeRaw"></code></details>
+      <div class="dlg-actions">
+        <a id="aeOpen" class="hdr-btn" target="_blank" rel="noopener">Open Case In OrgCS</a>
+        <button type="submit" id="aeOk">OK</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="importDlg" class="dlg">
     <form method="dialog">
       <h3>Import From Sheet</h3>

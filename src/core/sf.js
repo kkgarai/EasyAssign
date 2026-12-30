@@ -4,10 +4,11 @@ const API = 'v62.0';
 let instance = 'https://orgcs.my.salesforce.com';
 
 export class SfError extends Error {
-  constructor(code, message, status) {
+  constructor(code, message, status, details = []) {
     super(message);
     this.code = code;
     this.status = status;
+    this.details = details; // raw Salesforce errors: [{ errorCode, message, fields }]
   }
 }
 
@@ -53,11 +54,13 @@ async function call(path, opts = {}) {
   }
   if (!res.ok) {
     const msg = Array.isArray(body)
-      ? body.map((e) => `${e.errorCode}: ${e.message}${e.fields?.length ? ` (field: ${e.fields.join(', ')})` : ''}${e.errorCode === 'FIELD_FILTER_VALIDATION_EXCEPTION' ? ` OrgCS blocked the owner change: ${e.fields?.length ? e.fields.join(', ') : 'a lookup field'} on this case fails its lookup filter. Easy Assign changes only the owner, so correct that field on the case in OrgCS (or ask your admin), then click Assign again.` : ''}`).join('; ')
+      ? body.map((e) => `${e.errorCode}: ${e.message}${e.fields?.length ? ` (field: ${e.fields.join(', ')})` : ''}`).join('; ')
       : String(body || res.statusText).slice(0, 400);
+    const has = (c) => Array.isArray(body) && body.some((e) => e.errorCode === c);
     const code = res.status === 401 ? 'SESSION_EXPIRED'
-      : (Array.isArray(body) && body.find((e) => e.errorCode === 'QUERY_TIMEOUT')) ? 'QUERY_TIMEOUT' : 'API';
-    throw new SfError(code, code === 'SESSION_EXPIRED' ? `OrgCS session expired or not API-enabled (${msg}). Open OrgCS, log in, and retry.` : msg, res.status);
+      : has('QUERY_TIMEOUT') ? 'QUERY_TIMEOUT'
+      : has('FIELD_FILTER_VALIDATION_EXCEPTION') ? 'LOOKUP_FILTER' : 'API';
+    throw new SfError(code, code === 'SESSION_EXPIRED' ? `OrgCS session expired or not API-enabled (${msg}). Open OrgCS, log in, and retry.` : msg, res.status, Array.isArray(body) ? body : []);
   }
   return body;
 }
