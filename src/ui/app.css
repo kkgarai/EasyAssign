@@ -63,7 +63,7 @@ a:hover { text-decoration: underline; }
 code { background: var(--surface-2); border: 1px solid var(--line); border-radius: 3px; padding: 0 4px; }
 
 /* Header */
-header { flex: none; display: flex; align-items: center; gap: 16px; padding: 8px 16px; background: var(--header); color: var(--header-text); z-index: 5; border-bottom: 3px solid var(--accent); }
+header { flex: none; display: flex; align-items: center; gap: 16px; padding: 8px 16px; background: var(--header); color: var(--header-text); z-index: 5; border-bottom: 2px solid var(--accent); }
 header h1 { font-size: 16px; margin: 0; letter-spacing: .2px; }
 header .muted { color: var(--header-muted); }
 header select { background: transparent; color: var(--header-text); border-color: color-mix(in srgb, var(--header-text) 30%, transparent); }
@@ -118,7 +118,7 @@ label.inline input { width: auto; display: inline; margin: 0; }
 #tab-board > .bar > .grow { flex: 1 1 0; min-width: 0; }
 
 /* Segmented filter */
-.seg { display: inline-flex; border: 2px solid var(--accent); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg { display: inline-flex; border: 1px solid var(--accent); border-radius: 8px; overflow: hidden; background: var(--surface); }
 .seg button { background: transparent; color: var(--muted); border: 0; border-radius: 0; padding: 5px 12px; border-right: 1px solid var(--line); }
 .seg button:last-child { border-right: 0; }
 .seg button.on { background: var(--accent); color: var(--accent-text); font-weight: 700; }
@@ -141,7 +141,7 @@ label.inline input { width: auto; display: inline; margin: 0; }
 /* Tables */
 table { width: 100%; border-collapse: collapse; background: var(--surface); }
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { background: var(--surface-2); font-weight: 800; color: var(--text); border-bottom: 2px solid var(--line); font-size: 11px; text-transform: uppercase; letter-spacing: .4px; position: sticky; top: 0; z-index: 1; }
+th { background: var(--surface-2); font-weight: 800; color: var(--text); border-bottom: 1px solid var(--line); font-size: 11px; text-transform: uppercase; letter-spacing: .4px; position: sticky; top: 0; z-index: 1; }
 tbody tr:nth-child(even) td { background: var(--stripe); }
 tbody tr:hover td { background: var(--hover); }
 tbody tr:has(.tag.returning) td:first-child { box-shadow: inset 4px 0 0 var(--returning); }
@@ -247,9 +247,9 @@ tr.err td { background: color-mix(in srgb, var(--bad) 8%, var(--surface)); }
 details { margin-top: 8px; }
 summary { cursor: pointer; color: var(--muted); padding: 6px 8px; }
 .bar.pad { padding: 10px 10px 0; }
-/* Sections: 2px outline plus an accent top edge so each block stands apart. */
-.card, .load, .pane, .log-box { border: 2px solid var(--section); border-top: 4px solid var(--accent); border-radius: 10px; box-shadow: var(--shadow); }
-.pane-head, .load-head { background: var(--section-head); border-bottom: 2px solid var(--section); }
+/* Sections: thin blue outline plus a slim accent top edge, so blocks stand apart without heavy lines. */
+.card, .load, .pane, .log-box { border: 1px solid color-mix(in srgb, var(--section) 70%, var(--line)); border-top: 2px solid var(--accent); border-radius: 10px; box-shadow: var(--shadow); }
+.pane-head, .load-head { background: var(--section-head); border-bottom: 1px solid color-mix(in srgb, var(--section) 55%, var(--line)); }
 .pane-head h3, .load-head h3, .card > h3 { letter-spacing: .2px; }
 .pane-body.cases { border: 0; border-radius: 0; box-shadow: none; }
 .scroll-box, .picklist { border-color: var(--line-strong); }
@@ -263,7 +263,7 @@ th { border-bottom-color: var(--line-strong); }
 .dlg h3 { margin: 0 0 4px; font-size: 16px; }
 .dlg label { margin: 10px 0; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-.err-dlg { width: min(520px, 94vw); border-top: 4px solid var(--bad); }
+.err-dlg { width: min(520px, 94vw); border-top: 3px solid var(--bad); }
 .err-dlg h3 { color: var(--bad); }
 .err-dlg p { margin: 8px 0; line-height: 1.45; }
 .ae-field { white-space: pre-line; padding: 8px 10px; border-radius: 6px; background: color-mix(in srgb, var(--bad) 12%, transparent); font-weight: 600; }
