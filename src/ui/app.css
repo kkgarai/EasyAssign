@@ -110,6 +110,13 @@ label.inline input { width: auto; display: inline; margin: 0; }
 .grow { flex: 1; }
 .bar { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
 .bar h3 { margin: 0; }
+/* Board top bar stays on one line: the scope title and status text shrink (…) so the controls never wrap. */
+#tab-board > .bar { flex-wrap: nowrap; min-width: 0; }
+#tab-board > .bar > * { flex: none; white-space: nowrap; }
+#tab-board > .bar > #boardTitle { flex: 0 100 auto; min-width: 60px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+#tab-board > .bar > #boardMeta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#tab-board > .bar > .next-banner { flex: none; }
+#tab-board > .bar > .grow { flex: 1 1 0; min-width: 0; }
 
 /* Segmented filter */
 .seg { display: inline-flex; border: 2px solid var(--accent); border-radius: 8px; overflow: hidden; background: var(--surface); }

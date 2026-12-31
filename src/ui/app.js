@@ -1440,7 +1440,19 @@ const altLine = (d) => (d?.alt && d.alt.userId !== d.userId
 function renderBoard() {
   const p = app.profile;
   $('draftNote').hidden = !(app.draft?.dirty && draftDiff().length);
-  $('boardTitle').textContent = `${regionLabel(regionsOf(p))} · ${p.taxonomyIds.length} Product & Topic(s) · ${planLabel(p.plans)} · ${p.roster.length} on roster`;
+  // Names from the cached Product & Topic list (7-day cache); loaded once in the background if missing.
+  if (!app.taxonomy?.length && !app.taxLoading) app.taxLoading = loadTaxonomy().then(() => renderBoard(), () => {});
+  const taxNames = p.taxonomyIds.map((id) => app.taxonomy?.find((t) => t.Id === id)?.Name || id);
+  const live = p.roster.filter((e) => !e.removed && !e.inactive && !e.frozen).length;
+  $('boardTitle').textContent = `Scope · ${regionLabel(regionsOf(p))}`;
+  $('boardTitle').title = [
+    `GEO: ${regionLabel(regionsOf(p))}`,
+    `Product & Topic (${taxNames.length}): ${taxNames.join(', ') || 'none'}`,
+    `Success Plans: ${p.plans?.length ? p.plans.join(', ') : 'All Plans'}`,
+    `Roster: ${p.roster.length} engineers (${live} available)`,
+    '',
+    'Click to open Setup.',
+  ].join('\n');
   document.querySelectorAll('#caseFilter button').forEach((btn) => btn.classList.toggle('on', btn.dataset.f === app.filter));
   if (!app.board) {
     $('boardMeta').textContent = '';
@@ -2004,6 +2016,7 @@ async function init() {
   };
   syncLoadUi();
   $('draftGoSetup').onclick = () => showTab('setup');
+  $('boardTitle').onclick = () => showTab('setup');
   $('legendToggle').onclick = () => {
     const lg = $('loadLegend');
     lg.hidden = !lg.hidden;
